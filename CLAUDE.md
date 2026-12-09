@@ -23,15 +23,24 @@ The design and port plan is `docs/PLAN.html`; read it before changing behaviour.
   divergences (section 6). A new divergence needs a row in that table, a README
   note and a test that asserts it.
 - **`rbus-broker-core` does no I/O.** No tokio, no sockets, no files, no clocks.
-  Handlers are pure: `(state, event) -> actions`. Only the shell crate performs
-  actions.
+  Handlers are pure: `(state, event) -> actions`. The broker is reached only
+  through the `Core` trait (`rbus-broker-core::api`, plan section 3.3).
+- **`rbus-broker-net` has no broker logic.** It owns sockets, tasks and queues,
+  and is generic over `C: Core`. It names nothing from `rbus-broker-core` except
+  the `api` module. Routing, replies and advisories never appear in it.
+- **One synchronous callback.** The transport calls `Core::handle` from one task
+  only, in arrival order. `handle` never blocks or awaits. Don't add per-socket
+  callbacks or async callbacks.
 - **State has one owner.** All routing state lives in one struct, behind a narrow
-  API, owned by one core task. No globals, no statics with mutable state, no
-  locks around routing state.
+  API, owned by the core. No globals, no statics with mutable state, no locks
+  around routing state.
 - **No head-of-line blocking.** Never write to a client socket from the core
-  task, and never make the core task wait for queue space. Each client has its
-  own bounded write queue; the core enqueues without waiting, and a client whose
-  queue is full is disconnected.
+  task, and never make it wait for queue space. Each client has its own bounded
+  write queue; the transport enqueues without waiting, and a client whose queue
+  is full is disconnected.
+- **One `Connected`, one `Closed`.** Every connection produces exactly one of
+  each, in that order, however it ends. The core cleans up routes and sends the
+  disconnect advisory only on `Closed`.
 - **Reuse rbus-wire** (crates.io) for framing and control messages; don't
   re-derive the codec. Broker-only encodings (cJSON-compatible replies with
   duplicate keys) live in `rbus-broker-core::reply`.
@@ -39,19 +48,26 @@ The design and port plan is `docs/PLAN.html`; read it before changing behaviour.
 
 ## Testing
 
-- Every rule in the plan's section 5 has a unit test, named after the rule
-  (`s5_3_table_curly_matches_alias`).
+- Every rule in the plan's section 5 has a unit test in the crate that owns it
+  (plan section 7.1), named after the rule (`s5_3_table_curly_matches_alias`).
 - The routing tree has a model-based property test against a naive reference
   model.
 - **Replay conformance:** recorded `rtrouted` traffic (rbus-wire fixtures) is
-  replayed into the core. For each connection, the complete sequence of frames
-  the broker emits (its own replies and forwarded frames) must equal the
-  recorded `from_broker` sequence byte for byte, including count and order.
+  replayed into the core, with `Connected` synthesized before each
+  connection's first frame and `Closed` only where a per-fixture sidecar says
+  the client has gone. For each connection, the complete sequence of
+  frames the broker emits (its own replies and forwarded frames) must equal the
+  recorded `from_broker` sequence byte for byte, including count and order. The
+  only exception: in `*_rt.jsonl` fixtures, the timestamps the C broker stamped
+  on that hop are masked. See the plan, section 7.3.
 - Hostile input (truncated frames, huge lengths, bad JSON, over-long topics)
   must never panic.
-- Coverage gate: 90 % lines on `rbus-broker-core`. It is enforced in CI
-  (`cargo llvm-cov -p rbus-broker-core --fail-under-lines 90`) from the change
-  that adds the crate's first code (M1).
+- **The transport is tested with stub cores** (an echo core, a core that sends
+  to a client that never reads, and so on) over real sockets, never with the
+  real broker. See the plan, section 7.5.
+- Coverage gate: 90 % lines on `rbus-broker-core` and `rbus-broker-net`, each
+  enforced in CI (`cargo llvm-cov -p <crate> --fail-under-lines 90`) from the
+  milestone that gives the crate code: M1 for core, M3a for net.
 - Never weaken or delete a test to make CI pass. If a test is wrong, say why.
 
 ## Commands
@@ -85,12 +101,12 @@ human, not by workers.
 
 ## Layout
 
-The crates are planned (milestone M0) and don't exist yet.
-
 - `crates/broker-core` (package `rbus-broker-core`): routing tree, state,
-  handler table, actions. Sans-I/O.
-- `crates/rtrouted-rs` (package `rbus-broker`): tokio shell, listeners, CLI,
-  config, pid lock, traffic monitor. Binary `rtrouted-rs`.
+  handler table, and the `Core` trait with `Event` / `Action`. Sans-I/O.
+- `crates/broker-net` (package `rbus-broker-net`): tokio transport. Listeners,
+  reader/writer tasks, the core task, queue policy, effects channel.
+- `crates/rtrouted-rs` (package `rbus-broker`): the binary `rtrouted-rs`. CLI,
+  config, pid lock, logging, traffic-monitor file, wiring.
 - `docs/PLAN.html`: design, port specification, divergences, milestones.
 - `.claude/`, `.opencode/`: worker harness. Only `agents/` and `bin/` are
   tracked.

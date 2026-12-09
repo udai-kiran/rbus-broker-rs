@@ -42,7 +42,11 @@ blockquote{margin:0;padding:8px 16px;border-left:3px solid var(--line);color:var
 <h1 id="rbus-broker-rs-plan">rbus-broker-rs — plan</h1>
 <p>A Rust reimplementation of <code>rtrouted</code>, the RBUS message broker, that existing
 C and Rust rbus clients can use unchanged.</p>
-<p>Status: <strong>draft for review</strong>. Nothing is implemented yet.</p>
+<p>Status: <strong>draft for review, revision 2</strong>. Nothing is implemented yet.</p>
+<p><strong>Revision 2:</strong> the tokio plumbing is a separate crate, <code>rbus-broker-net</code>, generic over a
+<code>Core</code> trait that the broker logic implements (new G7, sections 3.1–3.5, 7.5, M3a/M3b).
+The transport calls the core synchronously from one task, and the core returns
+actions instead of doing I/O. There are no per-socket callbacks and no locks.</p>
 <p>Reference implementation: <code>rdkcentral/rbus</code> at <code>v2.14.0-16-g4d7b2fd</code> (the
 checkout at <code>../rbus</code>). Line references below (<code>rtrouted.c:826</code>) are to that
 tree. rbus-rs pins <code>v2.14.0</code>; where the two differ, this plan follows the newer
@@ -57,7 +61,7 @@ as it does against the C broker.</p>
 <ul>
 <li>Core: unix-socket listener, framing, routes and aliases, the routing tree,
   forwarding, the undeliverable bounce, advisories, disconnect cleanup, the
-  four discovery queries, the legacy HELLO.</li>
+  four discovery queries. (C's HELLO handler is unreachable; see 5.6.)</li>
 <li>TCP listeners (<code>-s tcp://ip:port</code>, config <code>listeners</code>).</li>
 <li>Config file (<code>/etc/rtrouted.conf</code>, <code>-c</code>): <code>listeners</code>, <code>log_level</code>.</li>
 <li>Diagnostics (<code>_RTROUTED.INBOX.DIAG</code>) and the traffic monitor log.</li>
@@ -105,18 +109,23 @@ as it does against the C broker.</p>
 </tr>
 <tr>
 <td>G4</td>
-<td><strong>Functional core, imperative shell.</strong> Handlers are pure: <code>(state, event) → actions</code>. Only the shell does I/O.</td>
+<td><strong>Functional core, imperative shell.</strong> Handlers are pure: <code>(state, event) → actions</code>. Only <code>rbus-broker-net</code> and the binary do I/O.</td>
 <td>Handlers call <code>sendmsg</code> directly, so none can be tested without sockets.</td>
 </tr>
 <tr>
 <td>G5</td>
-<td><strong>No head-of-line blocking.</strong> Each client has its own bounded write queue. A client that stops reading is disconnected; the others are unaffected.</td>
+<td><strong>No head-of-line blocking.</strong> Each client has its own bounded write queue. The transport enqueues without waiting; a client whose queue is full is disconnected, and the others are unaffected.</td>
 <td>One <code>select</code> thread with blocking <code>sendmsg</code>: one stuck client stalls the whole bus.</td>
 </tr>
 <tr>
 <td>G6</td>
 <td><strong>Safe Rust only.</strong> Every crate has <code>#![forbid(unsafe_code)]</code> and no C dependencies.</td>
 <td>—</td>
+</tr>
+<tr>
+<td>G7</td>
+<td><strong>The transport is generic.</strong> Sockets, tasks and queues live in their own crate, which knows nothing about routing. It drives any type implementing the <code>Core</code> trait, so it is tested with stub cores.</td>
+<td><code>main</code>'s <code>select</code> loop (<code>rtrouted.c:2095-2169</code>) and the dispatch path are interleaved with routing, so neither can be tested alone.</td>
 </tr>
 </tbody>
 </table>
@@ -125,39 +134,143 @@ as it does against the C broker.</p>
 <h3 id="31-crates">3.1 Crates</h3>
 <pre><code>rbus-broker-rs/
 ├── crates/
-│   ├── broker-core/     (package rbus-broker-core) sans-I/O: routing tree, state, handlers, actions. No tokio.
-│   └── rtrouted-rs/     (package rbus-broker) tokio shell: listeners, per-client tasks, CLI, config,
-│                        pid lock, traffic-monitor writer. Binary: `rtrouted-rs`.
+│   ├── broker-core/     (package rbus-broker-core) sans-I/O: routing tree, state, handlers,
+│   │                    and the Core trait with its Event / Action types. No tokio.
+│   ├── broker-net/      (package rbus-broker-net) tokio transport: listeners, reader/writer
+│   │                    tasks, the core task, queue policy. Generic over Core; no routing.
+│   └── rtrouted-rs/     (package rbus-broker) the binary `rtrouted-rs`: CLI, config, pid lock,
+│                        logging, traffic-monitor file, wiring of net + core.
 └── docs/
 </code></pre>
-<p>Two crates keep the I/O dependency out of <code>broker-core</code>, so <code>cargo test -p
-rbus-broker-core</code> needs no runtime and no sockets.</p>
+<table>
+<thead><tr><th>Crate</th><th>Depends on</th><th>Tested with</th></tr></thead>
+<tbody>
+<tr><td><code>rbus-broker-core</code></td><td>rbus-wire, serde_json, bytes</td><td>plain unit, property and replay tests; no runtime, no sockets</td></tr>
+<tr><td><code>rbus-broker-net</code></td><td>rbus-broker-core (the trait and types only), rbus-wire, tokio</td><td>stub cores over real unix and TCP sockets</td></tr>
+<tr><td><code>rbus-broker</code></td><td>both, plus tokio (runtime, macros, signal) and rustix (euid)</td><td>end-to-end tests with rbus-rs and C clients</td></tr>
+</tbody>
+</table>
+<p>The <code>Core</code> trait lives in the tokio-free core crate so that the real broker and
+the test stubs can both implement it. <code>rbus-broker-net</code> never names anything else
+from the core crate.</p>
 <h3 id="32-data-flow">3.2 Data flow</h3>
-<pre><code>             ┌──────────────── rtrouted-rs (shell) ─────────────────┐
+<pre><code>             ┌──────────────── rbus-broker-net (transport) ─────────┐
 socket ──►  reader task ── FrameDecoder (rbus-wire) ──┐               │
              │                                        ▼               │
-             │                         core task: Broker::handle(Event)
+             │                    core task: core.handle(Event)       │
              │                                        │  -&gt; Vec&lt;Action&gt;
-socket ◄──  writer task ◄── bounded queue ◄───────────┘               │
-             └──────────────────────────────────────────────────────┘
-
-Event  = Connected { client, peer } | Frame { client, frame } | Closed { client }
-Action = Send { client, bytes } | Disconnect { client }
-       | Listen { uri } | SetLogLevel | TrafficLog { .. } | Shutdown
+socket ◄──  writer task ◄── bounded queue ◄───────────┤               │
+             │                 effects channel ◄──────┘               │
+             └───────────────────────┬──────────────────────────────┘
+                                     ▼
+                         rtrouted-rs: log level, traffic-monitor file
 </code></pre>
 <ul>
 <li><strong>One core task owns all state.</strong> Frames from one connection are handled in
   arrival order, so a client's route registrations take effect before its later
   requests. rbus-rs depends on this (<code>rbus-rs/crates/rbus/src/conn.rs:654-656</code>).
   No locks are needed.</li>
-<li><strong>Reader tasks</strong> decode with <code>rbus_wire::frame::FrameDecoder</code> and forward
-  frames on one shared mpsc channel to the core task. Order is preserved per sender.</li>
+<li><strong>Accept.</strong> The accept task hands each new stream to the core task. The core
+  task assigns a <code>ClientId</code> (a counter, never reused), installs the client's table
+  entry and write queue, calls <code>handle(Connected)</code>, and only then spawns the reader
+  and writer. So <code>Connected</code> precedes every frame of that connection, and any
+  <code>Send</code> it returns already has a queue.</li>
+<li><strong>Reader tasks</strong> decode with <code>rbus_wire::frame::FrameDecoder</code> and send frames,
+  then EOF or the error, on one shared mpsc channel to the core task. So
+  <code>Closed</code> for a read-side end comes after every frame already decoded.</li>
+<li><strong>Executing actions.</strong> The actions returned by one <code>handle</code> call run in order,
+  and each writer's queue is FIFO, so a registration's reply and the advisories it
+  triggers reach each client in the order the core produced them. Enqueueing uses
+  <code>try_send</code>. The first terminal transition of a connection wins: a full queue,
+  a <code>Disconnect</code>, EOF, a read error, a bad frame, or a <strong>write error reported by
+  its writer task</strong> (D8) marks it closing, cancels its reader, and drops its later
+  <code>Send</code>s. The core task delivers <code>Closed</code> right after the current batch, and
+  keeps delivering any <code>Closed</code> events that batch caused (their own actions
+  included) <strong>before the next external event</strong>, so a dead client's routes never
+  serve another frame. Events that arrive later for a closed <code>ClientId</code> are
+  discarded. The guarantee that <code>Closed</code> follows every decoded frame applies when
+  read-side termination is the transition that wins.</li>
+<li><strong>Clean EOF drains.</strong> When a client half-closes, its <code>Closed</code> is delivered at
+  once, but its writer still flushes what is already queued, bounded by a short
+  timeout, then closes. C writes synchronously during dispatch, so a reply to the
+  last request before EOF is sent; this keeps that behaviour.</li>
 <li><strong>Writer tasks</strong> drain a bounded per-client queue. When a client's queue is
-  full, the core disconnects it (G5).</li>
+  full, the <strong>transport</strong> disconnects it and reports <code>Closed</code> to the core (G5).</li>
 <li>Frames are forwarded with the payload as <code>bytes::Bytes</code> (zero copy). Only the
   header is re-encoded, with <code>control_data</code> rewritten.</li>
 </ul>
-<h3 id="33-broker-core-modules">3.3 <code>broker-core</code> modules</h3>
+<h3 id="33-the-core-interface">3.3 The core interface</h3>
+<p>This is the whole contract between <code>rbus-broker-net</code> and the broker. It is defined
+in <code>rbus-broker-core::api</code>.</p>
+<pre><code>pub trait Core: Send + 'static {
+    /// Called from one task only, in arrival order. Never blocks or awaits.
+    fn handle(&amp;mut self, event: Event) -&gt; Vec&lt;Action&gt;;
+}
+
+pub enum Event {               // every event also carries `now`, a monotonic time from the transport
+    Connected { client: ClientId, peer: Peer, ident: String },
+                // Peer::Unix { cred: Option&lt;Cred { uid, gid, pid }&gt; } | Peer::Tcp { addr }
+                // ident: "&lt;addr&gt;:&lt;port&gt;/&lt;n&gt;" for logs, as C builds it (5.1)
+    Frame     { client: ClientId, frame: Frame },
+    Closed    { client: ClientId, reason: CloseReason },
+}
+
+pub enum Action {
+    Send       { client: ClientId, frame: Frame },  // payload is Bytes: fan-out never copies it
+    Disconnect { client: ClientId },
+    Listen     { uri: String },                     // diag addNewListener
+    Stop,                                           // diag shutdown (see below)
+    Effect(Effect),                                 // not socket I/O: passed on to the binary
+}
+
+pub enum Effect {
+    SetLogLevel(Level),
+    Log { level: Level, message: String },  // already filtered and throttled by the core
+    TrafficLog { sender_inbox: String, dest_inbox: String, topic: String,
+                 reply_topic: String, payload: Bytes },                   // one per forward, 5.10
+    RoutingDump(String),                                                  // diag logRouting*
+}
+
+// Built by the binary. The core never reads the clock, the environment or files.
+pub struct BrokerConfig { pub euid: u32, pub traffic_monitor: bool, pub log_level: Level,
+                          pub limits: Limits }
+</code></pre>
+<ul>
+<li><strong>Logging.</strong> The core owns its log level (from <code>BrokerConfig</code>, changed by the
+  verbose-logs diag commands) and filters its own <code>Log</code> records before emitting them,
+  so a level change can never apply out of order to records already queued.
+  <code>SetLogLevel</code> only retunes the binary's and transport's own logging. The
+  duplicate-registration throttle keeps C's state exactly: one remembered expression
+  and its time (<code>rtrouted.c:446</code>), so <code>A, B, A</code> logs three times. The core gets the
+  time from a <code>now</code> field on each <code>Event</code>, supplied by the transport, so it still
+  never reads a clock.</li>
+</ul>
+<ul>
+<li><strong>Exactly one <code>Connected</code> and one <code>Closed</code> per connection</strong>, in that order,
+  whatever ends it: EOF, a read error, a bad frame (D2, D3), a full queue (D4),
+  or a <code>Disconnect</code> action. The core cleans up routes and sends the
+  disconnect advisory only on <code>Closed</code>.</li>
+<li><code>Send</code> to a client that is already gone is dropped silently: the core sees its
+  <code>Closed</code> soon after.</li>
+<li><code>Peer</code> is filled in at accept time. Unix peers carry <code>SO_PEERCRED</code> (from tokio's
+  <code>peer_cred()</code>), which the diag handler compares with <code>BrokerConfig::euid</code>
+  (5.9). If the credentials can't be read, <code>cred</code> is <code>None</code> and administrative
+  diag commands are refused.</li>
+<li><strong><code>Stop</code></strong> ends the batch it appears in: actions after it in the same batch are
+  discarded. (C still finishes its current <code>select</code> pass, so a few frames already
+  read may be forwarded at exit; discarding them only matters for frames in flight
+  when the broker stops.) The transport stops accepting,
+  cancels pending binds, closes streams accepted but not yet registered (they never
+  get <code>Connected</code>), delivers <code>Closed { reason: Stopping }</code> for every remaining
+  client and discards whatever those calls return, then <code>run()</code> returns. The core
+  sends no disconnect advisories for <code>Stopping</code>; C sends none when it exits either
+  (<code>rtrouted.c:2171</code>).</li>
+<li>The undeliverable bounce and the advisories are ordinary <code>Send</code> actions. The
+  core does the routing (5.4, 5.5).</li>
+<li>A failed <code>Listen</code> is logged by the transport. As in C, it does not affect the
+  core.</li>
+</ul>
+<h3 id="34-broker-core-modules">3.4 <code>broker-core</code> modules</h3>
 <table>
 <thead>
 <tr>
@@ -180,7 +293,7 @@ Action = Send { client, bytes } | Disconnect { client }
 </tr>
 <tr>
 <td><code>handlers/</code></td>
-<td><code>subscribe</code>, <code>hello</code>, <code>discovery</code> (4 queries), <code>diag</code>. Each one is <code>fn(&amp;mut State, ClientId, &amp;Frame) -&gt; Vec&lt;Action&gt;</code>.</td>
+<td><code>subscribe</code>, <code>discovery</code> (4 queries), <code>diag</code>. Each one is <code>fn(&amp;mut State, ClientId, &amp;Frame) -&gt; Vec&lt;Action&gt;</code>.</td>
 </tr>
 <tr>
 <td><code>reply</code></td>
@@ -190,9 +303,31 @@ Action = Send { client, bytes } | Disconnect { client }
 <td><code>limits</code></td>
 <td>Topic and token limits shared with validation.</td>
 </tr>
+<tr>
+<td><code>api</code></td>
+<td>The <code>Core</code> trait, <code>Event</code>, <code>Action</code>, <code>Effect</code>, <code>ClientId</code>, <code>Peer</code> (3.3). <code>Broker</code> implements <code>Core</code>.</td>
+</tr>
 </tbody>
 </table>
-<h3 id="34-reuse-from-rbus-rs">3.4 Reuse from rbus-rs</h3>
+<h3 id="35-broker-net-modules">3.5 <code>broker-net</code> modules and API</h3>
+<pre><code>let (server, effects) = Server::builder()
+    .queue_depth(256)                 // frames per client before it is disconnected
+    .max_payload(8 &lt;&lt; 20)              // D3
+    .build(core);                     // any C: Core
+server.listen("unix:///tmp/rtrouted", Retry::Bounded).await?;  // resolves once bound
+tokio::spawn(apply_effects(effects));  // in the binary
+server.run().await?;                  // returns after Action::Stop
+</code></pre>
+<table>
+<thead><tr><th>Module</th><th>Contents</th></tr></thead>
+<tbody>
+<tr><td><code>listener</code></td><td>Parse <code>unix://</code> / <code>tcp://</code> URIs. Each bind runs in <strong>its own task</strong>, so the bind-retry policy of 5.11 (seconds of sleeping) never stalls the core task; accepting starts once the bind succeeds. <code>Retry::Bounded</code> (18 tries) for the first startup listener and runtime <code>Listen</code>; <code>Retry::Forever</code> for later startup listeners, which bind in the background while earlier ones already serve (D10). Unix: a socket file left by a dead broker is removed only if connecting to it is refused, so a live socket is never unlinked (D11); then <code>chmod 0666</code>. TCP: set <code>TCP_NODELAY</code> on every accepted stream, as C does (5.1).</td></tr>
+<tr><td><code>conn</code></td><td>Per-connection reader task (<code>FrameDecoder</code>, D2/D3) and writer task (bounded queue). The writer encodes with <code>Header::encode_into</code> and writes header and payload as two slices. It never calls <code>Frame::encode</code>, which rejects the empty payload of an undeliverable bounce.</td></tr>
+<tr><td><code>server</code></td><td>The core task: owns the <code>Core</code>, the client table and queue senders; executes actions; enforces the one-<code>Connected</code>/one-<code>Closed</code> rule.</td></tr>
+<tr><td><code>effects</code></td><td>The core task never waits on the binary. <code>SetLogLevel</code> goes through a watch channel (the latest value wins, so it can't be lost). <code>Log</code>, <code>TrafficLog</code> and <code>RoutingDump</code> share one bounded channel, so they stay in order; when it is full, the record is dropped and counted, and the count is logged once the channel drains (D9).</td></tr>
+</tbody>
+</table>
+<h3 id="36-reuse-from-rbus-rs">3.6 Reuse from rbus-rs</h3>
 <table>
 <thead>
 <tr>
@@ -242,8 +377,12 @@ Apache-2.0, and a NOTICE file credits rdkcentral/rbus as the protocol reference.
 <p>Each item is checked against the C source and becomes a test.</p>
 <h3 id="51-connection-lifecycle">5.1 Connection lifecycle</h3>
 <ul>
-<li><strong>Accept</strong> (<code>rtrouted.c:1853</code>): client ident is <code>"&lt;addr&gt;:&lt;port&gt;/&lt;fd&gt;"</code>. Inbox is
-  empty until registered. TCP sockets get <code>TCP_NODELAY</code> unless <code>-d</code> is given.</li>
+<li><strong>Accept</strong> (<code>rtrouted.c:1853</code>, ident at <code>:1832-1846</code>): client ident is
+  <code>"&lt;addr&gt;:&lt;port&gt;/&lt;fd&gt;"</code>. Inbox is empty until registered.
+  Every accepted TCP stream gets <code>TCP_NODELAY</code> (<code>rtrouted.c:1879</code>). <code>-d</code> only
+  affects the listening sockets given on the command line (config and diag binds
+  always pass 1), so in practice it changes nothing for clients. We accept
+  <code>-d</code> and ignore it.</li>
 <li><strong>Read errors or EOF</strong> (<code>rtrouted.c:2156-2163</code>): remove the client, send a
   <strong>disconnect advisory</strong>, clear <strong>all</strong> its routes and aliases.</li>
 <li><strong>Bad preamble</strong> (wrong marker or version): C resets and keeps reading
@@ -268,7 +407,15 @@ limit).</p>
   <code>v2.14.0</code> that rbus-rs pins.)</li>
 <li>If the frame has <code>Request</code> → reply <code>{"result":rc}</code> to <code>reply_topic</code>, using the reply
   header of 5.7.</li>
-<li>Bad JSON or missing fields → <code>rc = RT_ERROR_INVALID_ARG</code>.</li>
+<li>Two validation stages, as in C. First parse the body as any JSON value; if that
+  fails → <code>rc = RT_ERROR = 1</code> (<code>rtrouted.c:836-840</code>). Then read <code>add</code>, <code>topic</code> and
+  <code>route_id</code> and check the topic with <code>validate_string</code>, which requires printable
+  ASCII and a bounded length (<code>rtrouted.c:184</code>); if any of that fails →
+  <code>rc = RT_ERROR_INVALID_ARG = 3</code>. A single typed decode can't tell the two apart,
+  so the handler doesn't use one.</li>
+<li><strong>Action order:</strong> when a new inbox route triggers the connect advisory, the advisory
+  is emitted <strong>before</strong> the registration reply, as C does (<code>rtrouted.c:867</code>, then
+  the reply at the end of the handler).</li>
 </ul>
 <h3 id="53-routing-tree-rtroutingtreec">5.3 Routing tree (<code>rtRoutingTree.c</code>)</h3>
 <ul>
@@ -293,17 +440,25 @@ limit).</p>
 <li>Look up the topic. For each matching route, call its handler. Broker topics go to
   the handler table. Client routes are forwarded: copy the header, set
   <code>control_data = route_id</code>, keep timestamps, append the payload unchanged.</li>
-<li><strong>No match and <code>Request</code> set</strong> → bounce to the sender: <code>topic ← reply_topic</code>,
+<li><strong>No match and <code>Request</code> set</strong> → the undeliverable bounce: <code>topic ← reply_topic</code>,
   clear <code>Request</code>, set <code>Response | Undeliverable</code>, empty payload, then dispatch once
-  more (the <code>loop_safeguard</code>).</li>
+  more (the <code>loop_safeguard</code>). That second dispatch routes by <code>reply_topic</code> like any
+  topic. Usually it reaches the sender's inbox, but it can reach another client or
+  nobody. The core does this lookup and returns ordinary <code>Send</code> actions.</li>
 <li>No match and no <code>Request</code> → log at debug and drop.</li>
 <li>A topic with several routes goes to <strong>all</strong> of them, in tree order.</li>
 </ul>
 <h3 id="55-advisories-rtroutedc1363">5.5 Advisories (<code>rtrouted.c:1363</code>)</h3>
 <p><code>{"event":0|1,"inbox":"…"}</code> to <code>_RTROUTED.ADVISORY</code>, sent to every subscriber
 except the client concerned. Having no subscribers is not an error.</p>
-<h3 id="56-hello-rtroutedc924">5.6 HELLO (<code>rtrouted.c:924</code>)</h3>
-<p>Legacy: <code>{"inbox":…}</code> → add a route with <code>route_id 0</code>. It sends no advisory and no reply.</p>
+<h3 id="56-hello-rtroutedc924">5.6 HELLO (<code>rtrouted.c:924</code>): not ported</h3>
+<p>C has a handler for <code>_RTROUTED.INBOX.HELLO</code>, but <code>main</code> never adds that topic to
+the routing tree. Only SUBSCRIBE, the four discovery topics and DIAG are registered
+(<code>rtrouted.c:1966-1984</code>). A HELLO is therefore just an unrouted topic (5.4). We match
+that: there is no HELLO handler. A test asserts that, when no client has
+registered <code>_RTROUTED.INBOX.HELLO</code> and the sender's reply route exists, a HELLO
+request gets the undeliverable bounce. (A client may register that topic like any
+other; then it receives HELLOs, as in C.)</p>
 <h3 id="57-broker-replies-prep_reply_header_from_request-rtroutedc805">5.7 Broker replies (<code>prep_reply_header_from_request</code>, <code>rtrouted.c:805</code>)</h3>
 <p>The reply header has the same version and seq, <code>flags = Response</code>, <code>topic =
 request.reply_topic</code>, <code>reply_topic = request.topic</code>, and the timestamps copied.
@@ -350,7 +505,9 @@ not by this table.</p>
 <li>Body key <code>_RTROUTED.INBOX.DIAG.KEY</code> holds the command;
   <code>_RTROUTED.INBOX.DIAG.VALUE</code> holds the argument.</li>
 <li>Every command except <code>heartbeat</code> requires a <strong>unix</strong> peer whose uid is 0 or the
-  broker's euid (<code>SO_PEERCRED</code>). We use tokio's <code>UnixStream::peer_cred()</code>.</li>
+  broker's euid (<code>SO_PEERCRED</code>). The peer uid comes from <code>Peer</code> (tokio's
+  <code>peer_cred()</code>); the broker's euid comes from <code>BrokerConfig</code>. A TCP peer, or a
+  unix peer whose credentials couldn't be read, is refused.</li>
 <li>Commands: <code>enableVerboseLogs</code>, <code>disableVerboseLogs</code>, <code>logRoutingStats</code>,
   <code>logRoutingTopics</code>, <code>logRoutingRoutes</code>, <code>enableTrafficMonitor</code>,
   <code>disableTrafficMonitor</code>, <code>addNewListener</code> (value = URI), <code>heartbeat</code>, <code>shutdown</code>,
@@ -358,11 +515,16 @@ not by this table.</p>
 <li>There is never a reply.</li>
 </ul>
 <h3 id="510-traffic-monitor-rtroutedc615">5.10 Traffic monitor (<code>rtrouted.c:615</code>)</h3>
-<p>Enabled at startup if <code>/nvram/rtrouted_traffic_monitor</code> exists, or by diag. Each
-forwarded frame appends one line to <code>/tmp/rtrouted_traffic_monitor</code>:
+<p>Enabled at startup if <code>/nvram/rtrouted_traffic_monitor</code> exists, or by diag. The
+<strong>core</strong> owns the on/off flag: the binary passes the startup value in
+<code>BrokerConfig</code>, and the diag commands flip it. For each forward the core emits a
+<code>TrafficLog</code> effect with a snapshot of both inboxes, the topics and the payload
+(C logs before it writes, <code>rtrouted.c:698</code>), and the <strong>binary</strong> writes the file.
+Each forwarded frame appends one line to <code>/tmp/rtrouted_traffic_monitor</code>:
 <code>counter sender_inbox dest_inbox topic reply_topic len [payload]</code>. Printable runs
-are quoted and other bytes written as <code>0x%x</code>. File safety: <code>O_NOFOLLOW</code>, mode
-0600, regular file, owned by euid, <code>nlink == 1</code>. Otherwise refuse.</p>
+are quoted and other bytes written as <code>0x%x</code>. File safety: open with
+<code>O_NOFOLLOW | O_NONBLOCK</code> (so a FIFO can't block the open), mode 0600, regular file,
+owned by euid, <code>nlink == 1</code>. Otherwise refuse.</p>
 <h3 id="511-process-setup-main-rtroutedc1906">5.11 Process setup (<code>main</code>, <code>rtrouted.c:1906</code>)</h3>
 <ul>
 <li>Exclusive non-blocking <code>flock</code> on <code>/tmp/rtrouted.pid</code>. If it is held → exit code
@@ -373,8 +535,11 @@ are quoted and other bytes written as <code>0x%x</code>. File safety: <code>O_NO
   (default <code>/etc/rtrouted.conf</code>), <code>-h/--help</code>.</li>
 <li>If a config file exists, it <strong>replaces</strong> the CLI listeners: <code>listeners[].uri</code>,
   <code>log_level</code>. With neither, listen on <code>unix:///tmp/rtrouted</code>.</li>
-<li>Unix listener: <code>chmod 0666</code> (<code>rtrouteBase.c:136</code>). TCP bind retries 18× at 10 s
-  for listeners after the first (<code>rtrouteBase.c:40</code>).</li>
+<li>Unix listener: <code>chmod 0666</code> (<code>rtrouteBase.c:136</code>), no bind retry. TCP
+  (<code>rtRouteBase_BindListener</code>, <code>rtrouteBase.c:53</code>, retry loop <code>:112</code>): the
+  <strong>first</strong> startup listener and every runtime <code>addNewListener</code> try up to 18 binds,
+  10 s apart; <strong>later</strong> startup listeners retry indefinitely
+  (<code>rtrouted.c:2086</code>, <code>:332</code>, <code>:1320</code>).</li>
 </ul>
 <hr>
 <h2 id="6-deliberate-divergences-from-c">6. Deliberate divergences from C</h2>
@@ -409,7 +574,7 @@ are quoted and other bytes written as <code>0x%x</code>. File safety: <code>O_NO
 <tr>
 <td>D4</td>
 <td>Blocking <code>sendmsg</code> on one thread.</td>
-<td>Bounded per-client queue; a full queue disconnects that client.</td>
+<td>Bounded per-client queue in <code>rbus-broker-net</code>; a full queue disconnects that client and the core receives <code>Closed</code>.</td>
 <td>G5.</td>
 </tr>
 <tr>
@@ -436,6 +601,24 @@ are quoted and other bytes written as <code>0x%x</code>. File safety: <code>O_NO
 <td>A failed write disconnects the <strong>destination</strong>. The target list is collected before any action runs.</td>
 <td>A bug; G3/G4 remove the hazard.</td>
 </tr>
+<tr>
+<td>D9</td>
+<td>Traffic-monitor lines and log messages are written synchronously on the broker thread.</td>
+<td>The binary writes them from a bounded channel. Under saturation, traffic lines, log records and routing dumps are dropped, and the number dropped is logged.</td>
+<td>A diagnostic file must never slow the bus (G5).</td>
+</tr>
+<tr>
+<td>D10</td>
+<td>Startup listeners are bound one after another before serving starts; a runtime <code>addNewListener</code> binds inside dispatch, so its retries (up to 3 minutes) stall the whole broker.</td>
+<td>Binds run in their own tasks. The broker serves as soon as the first listener is bound.</td>
+<td>G5: nothing stalls the bus.</td>
+</tr>
+<tr>
+<td>D11</td>
+<td>A socket file left by a crashed broker makes <code>bind</code> fail, so the broker can't start until someone deletes <code>/tmp/rtrouted</code> (rbus's README tells you to).</td>
+<td>The stale file is removed, but only when connecting to it is refused. A live socket is never removed, and the pid lock (5.11) already rules out two brokers.</td>
+<td>Restart after a crash just works.</td>
+</tr>
 </tbody>
 </table>
 <p>Every divergence is documented in the README and covered by a test that asserts
@@ -443,21 +626,55 @@ the Rust behaviour.</p>
 <hr>
 <h2 id="7-testing-strategy">7. Testing strategy</h2>
 <ol>
-<li><strong>Unit tests</strong> in <code>broker-core</code> for every rule in section 5, named after the
-   rule (<code>s5_3_table_curly_matches_alias</code>).</li>
+<li><strong>Unit tests</strong> for every rule in section 5, in the crate that owns it, named after
+   the rule (<code>s5_3_table_curly_matches_alias</code>):
+<ul>
+<li><code>rbus-broker-core</code>: 5.2–5.9; the core's side of 5.1 (cleanup and the
+  disconnect advisory on <code>Closed</code>); the core's side of 5.10 (the flag at startup,
+  the diag toggles, one snapshot per forward);</li>
+<li><code>rbus-broker-net</code>: the transport side of 5.1 (accept, ident, <code>TCP_NODELAY</code>,
+  D2/D3), listener binding and retries from 5.11, and effects-channel overflow and
+  drop reporting (D9);</li>
+<li><code>rbus-broker</code>: the binary's side of 5.10 (line format and file safety), and
+  5.11 (pid lock, <code>/tmp/.rbus</code>, CLI, config).</li>
+</ul></li>
 <li><strong>Model-based property tests</strong> (proptest): random sequences of
    add, alias, remove and lookup on the arena tree, compared against a naive
    reference model (a list of <code>(pattern, route)</code> pairs with explicit matching
    rules).</li>
-<li><strong>Replay conformance:</strong> for each rbus-wire fixture, feed the <code>to_broker</code>
-   frames of every connection into <code>Broker::handle</code>. For each connection, the
+<li><strong>Replay conformance:</strong> for each rbus-wire fixture, synthesize a <code>Connected</code>
+   before each connection's first frame. The recordings don't capture disconnects, so
+   by default no connection closes during a replay. Where a later reply shows that a
+   client has gone, a per-fixture sidecar names the point at which to synthesize its
+   <code>Closed</code>. <code>discovery.jsonl</code> needs one: connection 1 (the provider) must stay open
+   through <code>n=70</code>, and connection 2 must close between <code>n=62</code> and <code>n=65</code>, because
+   the reply at <code>n=66</code> no longer lists its inbox. Feed all <code>to_broker</code> frames into <code>Broker::handle</code> in the
+   recorded global order (<code>n</code>). For each connection, the
    complete sequence of frames the broker emits must equal its recorded
    <code>from_broker</code> sequence byte for byte: the same frames, the same count, the same
-   order, with no normalization. This covers registration replies, undeliverable
-   bounces, discovery and forwarded frames, and catches a dropped delivery.</li>
+   order, with no normalization except one: fixtures recorded from a C broker built
+   with <code>MSG_ROUNDTRIP_TIME</code> (<code>*_rt.jsonl</code>) carry timestamps the broker stamped
+   itself (T2, T3, T5), which we pass through instead (section 1). For those fixtures
+   only the timestamps C stamped <em>on that hop</em> are masked, chosen by the frame that
+   triggered the send (a forwarded request has T2 and T3 masked; an undeliverable
+   bounce only T2, since C clears the request flag before the T3 stamp,
+   <code>rtrouted.c:1569</code>, <code>:1595</code>; a forwarded response T5); every other byte, including timestamps C passed through
+   unchanged, must match. Timestamp
+   passthrough has its own test. This covers registration replies, undeliverable
+   bounces, discovery and forwarded frames, and catches a dropped delivery. Disconnects,
+   cleanup and advisories are not in the recordings; explicit lifecycle scenarios test
+   them.</li>
 <li><strong>Hostile input:</strong> truncated frames, huge lengths, bad JSON, over-long topics,
    33-token expressions. The broker must not panic and must disconnect where D2 or D3
    say so.</li>
+<li><strong>Transport tests with stub cores</strong> (<code>rbus-broker-net</code>, real sockets; unix in M3a,
+   the same cases over TCP in M6): an echo core round-trips frames; frames from one
+   connection reach the core in order; <code>Connected</code> precedes every frame and
+   <code>Closed</code> follows every decoded frame; a queue-full close reaches the core before
+   the next event; a client that stops reading is disconnected while other clients keep
+   flowing (D4); bad and oversized frames disconnect (D2, D3); every connection
+   produces exactly one <code>Connected</code> and one <code>Closed</code>; <code>Listen</code> adds a
+   listener at runtime; <code>Stop</code> ends <code>run()</code>.</li>
 <li><strong>Interop (container, Linux):</strong> build C rbus <code>v2.14.0-16</code> in a container, start
    <strong>our</strong> broker in place of <code>rtrouted</code>, and run:
 <ul>
@@ -470,8 +687,9 @@ the Rust behaviour.</p>
 <li><strong>Differential runs:</strong> the same scripted <code>RawClient</code> session against C
    <code>rtrouted</code> and ours; compare the normalized transcripts.</li>
 <li><strong>Gates:</strong> <code>cargo fmt --check</code>, <code>clippy -D warnings</code>, tests, and 90 % line
-   coverage on <code>rbus-broker-core</code> (cargo-llvm-cov). The coverage gate is enforced in
-   CI from M1, when the crate gets its first code; M0 has no coverage gate.</li>
+   coverage on <code>rbus-broker-core</code> and <code>rbus-broker-net</code> (cargo-llvm-cov). Each
+   crate's gate is enforced in CI from the milestone that gives it code (M1 for
+   core, M3a for net); M0 has no coverage gate.</li>
 </ol>
 <hr>
 <h2 id="8-milestones">8. Milestones</h2>
@@ -487,7 +705,7 @@ the Rust behaviour.</p>
 <tbody>
 <tr>
 <td>M0</td>
-<td>Repo skeleton: workspace, two crates, lints (<code>forbid(unsafe_code)</code>), CI (fmt, clippy, test), LICENSE, NOTICE, README, CLAUDE.md, <code>.claude/bin</code> worker scripts.</td>
+<td>Repo skeleton: workspace, three crates, lints (<code>forbid(unsafe_code)</code>), CI (fmt, clippy, test), LICENSE, NOTICE, README, CLAUDE.md, <code>.claude/bin</code> worker scripts.</td>
 <td><code>cargo build</code> and <code>cargo test</code> pass, and CI is green on GitHub.</td>
 </tr>
 <tr>
@@ -497,12 +715,17 @@ the Rust behaviour.</p>
 </tr>
 <tr>
 <td>M2</td>
-<td><code>state</code>, <code>dispatch</code>, handlers for SUBSCRIBE, HELLO, forwarding, undeliverable, advisories, disconnect.</td>
-<td>Unit tests for 5.1-5.7; replay passes for registration and undeliverable fixtures.</td>
+<td>The <code>api</code> module (3.3) and <code>Broker</code> implementing <code>Core</code>; <code>state</code>, <code>dispatch</code>, handlers for SUBSCRIBE, forwarding, undeliverable, advisories, disconnect; the replay harness (7.3).</td>
+<td>Unit tests for the core's side of 5.1, and 5.2–5.7; replay passes for registration and undeliverable fixtures.</td>
 </tr>
 <tr>
-<td>M3</td>
-<td><code>rtrouted-rs</code> shell: unix listener, reader/writer tasks, core task, CLI, pid lock, <code>/tmp/.rbus</code>.</td>
+<td>M3a</td>
+<td><code>rbus-broker-net</code>, driving the <code>Core</code> interface from M2: unix listener, reader/writer tasks, core task, queue policy, effects channels.</td>
+<td>The unix cases of 7.5 pass with stub cores; no broker logic involved.</td>
+</tr>
+<tr>
+<td>M3b</td>
+<td><code>rtrouted-rs</code> binary: CLI, pid lock, <code>/tmp/.rbus</code>, logging, effects, wiring the real <code>Broker</code> into the transport.</td>
 <td>An rbus-rs consumer and provider talk through our broker (a local test with no container).</td>
 </tr>
 <tr>
@@ -517,8 +740,8 @@ the Rust behaviour.</p>
 </tr>
 <tr>
 <td>M6</td>
-<td>TCP listeners and the config file.</td>
-<td>Unit tests for config parsing; TCP interop with a C client.</td>
+<td>TCP listeners (in <code>rbus-broker-net</code>) and the config file (in the binary).</td>
+<td>Unit tests for config parsing; the TCP cases of 7.5; TCP interop with a C client.</td>
 </tr>
 <tr>
 <td>M7</td>
@@ -527,7 +750,7 @@ the Rust behaviour.</p>
 </tr>
 <tr>
 <td>M8</td>
-<td>Hardening: limits, slow-client policy, hostile-input suite, latency/throughput benchmark against C <code>rtrouted</code>, docs.</td>
+<td>Hardening: limit tuning, hostile-input suite, latency/throughput benchmark against C <code>rtrouted</code>, docs.</td>
 <td>The rbus-rs interop suite passes in full against our broker; benchmark numbers recorded.</td>
 </tr>
 </tbody>
@@ -556,11 +779,49 @@ the Rust behaviour.</p>
    with <code>rbus-record</code> in M5.</li>
 <li><strong>Reply byte-exactness beyond the fixtures.</strong> For paths with no recording
    (diag never replies; bad-input error replies), we rely on reading cJSON's
-   output rules. Differential runs (7.6) cover them.</li>
+   output rules. Differential runs (7.7) cover them.</li>
 <li><strong>Routing-tree ordering.</strong> Several replies list routes "in tree order". The arena
    must keep C's insertion order exactly, or discovery replies differ.</li>
-<li><strong>Crate and binary names.</strong> Proposed: crates <code>rbus-broker-core</code>, <code>rbus-broker</code>;
-   binary <code>rtrouted-rs</code>. A binary named <code>rtrouted</code> is a packaging choice, left for later.</li>
+<li><strong>Crate and binary names.</strong> Proposed: crates <code>rbus-broker-core</code>, <code>rbus-broker-net</code>,
+   <code>rbus-broker</code>; binary <code>rtrouted-rs</code>. A binary named <code>rtrouted</code> is a packaging choice, left for later.</li>
 <li><strong>MSRV and edition:</strong> edition 2024, MSRV 1.85 (matching rbus-rs).</li>
+<li><strong>Review items deferred to their milestones.</strong> The final plan review raised
+   these; each is settled, with tests, in the milestone named, and the plan is
+   updated then.
+   <ul>
+   <li><em>M1:</em> <code>routeList2</code> holds strict descendants only, so a route registered at
+     <code>A.B</code> is not found by <code>A.B.</code> (<code>rtRoutingTree.c:582</code>, <code>:657</code>).</li>
+   <li><em>M2:</em> a SUBSCRIBE that passes field extraction and topic validation takes the removal branch when
+     <code>add</code>, read as an integer (so 1.5 reads as 1), differs from 1
+     (<code>rtrouted.c:849</code>, <code>:875</code>); <code>_RTROUTED.ADVISORY</code> is exempt from the
+     duplicate-alias check (<code>rtRoutingTree.c:567</code>).</li>
+   <li><em>M2:</em> broker replies go only to matching routes that have a client
+     subscription, never to internal routes (<code>rtrouted.c:568</code>).</li>
+   <li><em>M2:</em> the duplicate-warning throttle advances before level filtering, and C
+     truncates the remembered expression to 126 bytes (<code>rtrouted.c:470</code>, <code>:482</code>);
+     decide whether to keep the truncation.</li>
+   <li><em>M2:</em> the time source: put <code>now</code> in the concrete event type, and give replay
+     a deterministic clock. State which <code>Limits</code> the core uses and how the binary
+     sets the transport's payload limit (D3).</li>
+   <li><em>M2:</em> routing dumps are filtered at INFO in the core, at event time, like
+     <code>Log</code>.</li>
+   <li><em>M3a:</em> callback ordering when a non-read termination (write error, full
+     queue, <code>Disconnect</code>) wins while decoded frames are pending: per-reader FIFO,
+     and which frames are discarded. Align 3.2, 3.3, 7.5 and CLAUDE.md.</li>
+   <li><em>M3a:</em> <code>Stop</code> in the same batch as a <code>Disconnect</code>: keep the original close
+     reason, define what survives the stop boundary, and record the difference from
+     C's final pass, which finishes the client loop after the diag handler clears
+     <code>is_running</code> (<code>rtrouted.c:1353</code>, loop at <code>:2152-2168</code>) in section 6.</li>
+   <li><em>M3a:</em> clean EOF means EOF with no partial frame buffered; tests for the
+     final reply after half-close, a truncated tail, and drain-deadline expiry.</li>
+   <li><em>M3a:</em> bind retries apply to TCP only (a unix listener has no retry,
+     <code>rtrouteBase.c:59</code>); unix bind and stale-file cleanup are serialized per path.</li>
+   <li><em>M4:</em> <code>_RTROUTED.INBOX.QUERY</code> sends no reply when <code>rtMessage_FromBytes</code>
+     fails (<code>rtrouted.c:1031-1035</code>); cJSON accepts a valid prefix followed by
+     trailing bytes, so match its parser, not strict JSON; <code>_trace_origin_object</code> key order when the first
+     lookup misses (<code>rtrouted.c:1207</code>).</li>
+   <li><em>M4:</em> D6: <code>-r</code> adds a <code>&gt;</code> route that <code>_registered_components</code> lists
+     (<code>rtrouted.c:2031</code>, <code>:997</code>).</li>
+   </ul></li>
 </ol>
 </main></div></body></html>
