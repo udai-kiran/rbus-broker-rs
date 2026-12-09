@@ -1,0 +1,7 @@
+/target
+**/*.rs.bk
+
+# Local harness state. Only the worker scripts and agent definitions are tracked.
+.claude/*
+!.claude/agents/
+!.claude/bin/

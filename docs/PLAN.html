@@ -1,0 +1,562 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>rbus-broker-rs — plan</title><style>
+:root{--fg:#1d1f23;--muted:#5b616b;--bg:#fff;--line:#e3e5e8;--code:#f5f6f8;--accent:#2f5fb3;--div:#fff7e6;--divb:#f0c36d}
+@media (prefers-color-scheme:dark){:root{--fg:#e6e7ea;--muted:#a2a8b3;--bg:#15171a;--line:#2c3036;--code:#1e2126;--accent:#7aa5f0;--div:#2a2418;--divb:#8a6d2f}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.6 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+.wrap{display:grid;grid-template-columns:250px minmax(0,1fr);gap:40px;max-width:1240px;margin:0 auto;padding:32px 24px}
+nav{position:sticky;top:24px;align-self:start;max-height:calc(100vh - 48px);overflow:auto;font-size:13.5px;border-right:1px solid var(--line);padding-right:16px}
+nav ul{list-style:none;padding-left:12px;margin:4px 0} nav>div>ul{padding-left:0}
+nav a{color:var(--muted);text-decoration:none} nav a:hover{color:var(--accent)}
+main{min-width:0}
+h1{font-size:30px;margin:0 0 6px} h2{font-size:22px;margin:44px 0 12px;padding-top:12px;border-top:1px solid var(--line)} h3{font-size:17px;margin:28px 0 8px}
+a{color:var(--accent)}
+code{font:13px/1.4 ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--code);padding:1px 5px;border-radius:4px}
+pre{background:var(--code);padding:14px 16px;border-radius:8px;overflow:auto;border:1px solid var(--line)} pre code{padding:0;background:none}
+table{border-collapse:collapse;width:100%;margin:12px 0 20px;font-size:14px;display:block;overflow-x:auto}
+th,td{border:1px solid var(--line);padding:7px 10px;text-align:left;vertical-align:top} th{background:var(--code);font-weight:600}
+hr{display:none}
+blockquote{margin:0;padding:8px 16px;border-left:3px solid var(--line);color:var(--muted)}
+#6-deliberate-divergences-from-c + table td:first-child{font-weight:600;white-space:nowrap}
+@media (max-width:860px){.wrap{grid-template-columns:1fr}nav{position:static;max-height:none;border-right:0;border-bottom:1px solid var(--line);padding-bottom:12px}}
+</style></head>
+<body><div class="wrap"><nav><strong>Contents</strong><div class="toc">
+<ul>
+<li><a href="#rbus-broker-rs-plan">rbus-broker-rs — plan</a><ul>
+<li><a href="#1-goal-and-non-goals">1. Goal and non-goals</a></li>
+<li><a href="#2-design-goals">2. Design goals</a></li>
+<li><a href="#3-architecture">3. Architecture</a></li>
+<li><a href="#4-wire-basics-from-rtmessageheaderh-rtroutedc">4. Wire basics (from rtMessageHeader.h, rtrouted.c)</a></li>
+<li><a href="#5-behaviour-to-reproduce-the-port-specification">5. Behaviour to reproduce (the port specification)</a></li>
+<li><a href="#6-deliberate-divergences-from-c">6. Deliberate divergences from C</a></li>
+<li><a href="#7-testing-strategy">7. Testing strategy</a></li>
+<li><a href="#8-milestones">8. Milestones</a></li>
+<li><a href="#9-how-the-work-runs">9. How the work runs</a></li>
+<li><a href="#10-open-questions-and-risks">10. Open questions and risks</a></li>
+</ul>
+</li>
+</ul>
+</div>
+</nav><main>
+<h1 id="rbus-broker-rs-plan">rbus-broker-rs — plan</h1>
+<p>A Rust reimplementation of <code>rtrouted</code>, the RBUS message broker, that existing
+C and Rust rbus clients can use unchanged.</p>
+<p>Status: <strong>draft for review</strong>. Nothing is implemented yet.</p>
+<p>Reference implementation: <code>rdkcentral/rbus</code> at <code>v2.14.0-16-g4d7b2fd</code> (the
+checkout at <code>../rbus</code>). Line references below (<code>rtrouted.c:826</code>) are to that
+tree. rbus-rs pins <code>v2.14.0</code>; where the two differ, this plan follows the newer
+tree and says so.</p>
+<hr>
+<h2 id="1-goal-and-non-goals">1. Goal and non-goals</h2>
+<p><strong>Goal.</strong> A drop-in replacement for <code>rtrouted</code>. Any rbus client — the C
+<code>librbus</code> (rbus v2.14.x), <code>rbuscli</code>, the C sample and test apps, and the
+rbus-rs crates — connects to it on <code>unix:///tmp/rtrouted</code> and behaves exactly
+as it does against the C broker.</p>
+<p><strong>In scope for v1</strong> (agreed):</p>
+<ul>
+<li>Core: unix-socket listener, framing, routes and aliases, the routing tree,
+  forwarding, the undeliverable bounce, advisories, disconnect cleanup, the
+  four discovery queries, the legacy HELLO.</li>
+<li>TCP listeners (<code>-s tcp://ip:port</code>, config <code>listeners</code>).</li>
+<li>Config file (<code>/etc/rtrouted.conf</code>, <code>-c</code>): <code>listeners</code>, <code>log_level</code>.</li>
+<li>Diagnostics (<code>_RTROUTED.INBOX.DIAG</code>) and the traffic monitor log.</li>
+</ul>
+<p><strong>Out of scope for v1:</strong></p>
+<ul>
+<li>SPAKE2 key exchange and encryption (<code>WITH_SPAKE2</code>). The <code>spake2plus</code> config key is
+  accepted and ignored with a warning.</li>
+<li>Broker-side round-trip timestamping (<code>MSG_ROUNDTRIP_TIME</code>). Timestamps in the
+  header are <strong>passed through unchanged</strong>, so clients built with it still work.</li>
+<li>Router benchmarking (<code>ENABLE_ROUTER_BENCHMARKING</code>). The diag commands are
+  accepted as no-ops.</li>
+<li>The <code>ENABLE_ROUTE2_QUICK_GET_OPTIMIZATION</code> lookup shortcut. Its own comment
+  (<code>rtRoutingTree.c:609-640</code>) documents that it misroutes.</li>
+<li>Daemonizing (<code>daemon(3)</code> needs <code>fork</code>, i.e. <code>unsafe</code>). The binary always runs in
+  the foreground. <code>-f</code> is accepted for compatibility; systemd or the init script
+  supervises it.</li>
+</ul>
+<hr>
+<h2 id="2-design-goals">2. Design goals</h2>
+<p>These come from our review of <code>rtrouted.c</code>.</p>
+<table>
+<thead>
+<tr>
+<th>#</th>
+<th>Goal</th>
+<th>What it fixes in the C broker</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>G1</td>
+<td><strong>Framing is a separate, sans-I/O component.</strong> Bytes in, frames out, no socket.</td>
+<td><code>rtConnectedClient_Read</code> (<code>rtrouted.c:1647</code>) mixes <code>recv</code>, framing, buffer management and dispatch.</td>
+</tr>
+<tr>
+<td>G2</td>
+<td><strong>Dispatch is a table</strong>, keyed by control topic, of handler functions.</td>
+<td>The <code>strcmp</code> chain in <code>rtRouted_OnMessage</code> (<code>rtrouted.c:1463</code>).</td>
+</tr>
+<tr>
+<td>G3</td>
+<td><strong>State lives in one struct with a narrow API</strong> (<code>add_route</code>, <code>add_alias</code>, <code>remove_*</code>, <code>lookup</code>, <code>resolve_partial</code>, <code>drop_client</code>), passed to handlers explicitly.</td>
+<td>Globals <code>gClients</code>, <code>gRoutes</code>, <code>gRoutingTree</code>, and the <strong>static</strong> tokenizer buffers in <code>rtRoutingTree.c</code> (<code>workBuffer</code>, <code>workTokens</code>), which make the tree non-reentrant.</td>
+</tr>
+<tr>
+<td>G4</td>
+<td><strong>Functional core, imperative shell.</strong> Handlers are pure: <code>(state, event) → actions</code>. Only the shell does I/O.</td>
+<td>Handlers call <code>sendmsg</code> directly, so none can be tested without sockets.</td>
+</tr>
+<tr>
+<td>G5</td>
+<td><strong>No head-of-line blocking.</strong> Each client has its own bounded write queue. A client that stops reading is disconnected; the others are unaffected.</td>
+<td>One <code>select</code> thread with blocking <code>sendmsg</code>: one stuck client stalls the whole bus.</td>
+</tr>
+<tr>
+<td>G6</td>
+<td><strong>Safe Rust only.</strong> Every crate has <code>#![forbid(unsafe_code)]</code> and no C dependencies.</td>
+<td>—</td>
+</tr>
+</tbody>
+</table>
+<hr>
+<h2 id="3-architecture">3. Architecture</h2>
+<h3 id="31-crates">3.1 Crates</h3>
+<pre><code>rbus-broker-rs/
+├── crates/
+│   ├── broker-core/     (package rbus-broker-core) sans-I/O: routing tree, state, handlers, actions. No tokio.
+│   └── rtrouted-rs/     (package rbus-broker) tokio shell: listeners, per-client tasks, CLI, config,
+│                        pid lock, traffic-monitor writer. Binary: `rtrouted-rs`.
+└── docs/
+</code></pre>
+<p>Two crates keep the I/O dependency out of <code>broker-core</code>, so <code>cargo test -p
+broker-core</code> needs no runtime and no sockets.</p>
+<h3 id="32-data-flow">3.2 Data flow</h3>
+<pre><code>             ┌──────────────── rtrouted-rs (shell) ─────────────────┐
+socket ──►  reader task ── FrameDecoder (rbus-wire) ──┐               │
+             │                                        ▼               │
+             │                         core task: Broker::handle(Event)
+             │                                        │  -&gt; Vec&lt;Action&gt;
+socket ◄──  writer task ◄── bounded queue ◄───────────┘               │
+             └──────────────────────────────────────────────────────┘
+
+Event  = Connected { client, peer } | Frame { client, frame } | Closed { client }
+Action = Send { client, bytes } | Disconnect { client }
+       | Listen { uri } | SetLogLevel | TrafficLog { .. } | Shutdown
+</code></pre>
+<ul>
+<li><strong>One core task owns all state.</strong> Frames from one connection are handled in
+  arrival order, so a client's route registrations take effect before its later
+  requests. rbus-rs depends on this (<code>rbus-rs/crates/rbus/src/conn.rs:654-656</code>).
+  No locks are needed.</li>
+<li><strong>Reader tasks</strong> decode with <code>rbus_wire::frame::FrameDecoder</code> and forward
+  frames on one shared mpsc channel to the core task. Order is preserved per sender.</li>
+<li><strong>Writer tasks</strong> drain a bounded per-client queue. When a client's queue is
+  full, the core disconnects it (G5).</li>
+<li>Frames are forwarded with the payload as <code>bytes::Bytes</code> (zero copy). Only the
+  header is re-encoded, with <code>control_data</code> rewritten.</li>
+</ul>
+<h3 id="33-broker-core-modules">3.3 <code>broker-core</code> modules</h3>
+<table>
+<thead>
+<tr>
+<th>Module</th>
+<th>Contents</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>tree</code></td>
+<td>Arena-based routing tree: <code>Vec&lt;Node&gt;</code> with index links. No <code>Rc</code>/<code>RefCell</code>, no statics. Ports <code>rtRoutingTree.c</code>.</td>
+</tr>
+<tr>
+<td><code>state</code></td>
+<td><code>Clients</code> (id → inbox, peer info, ident), <code>Routes</code> (id → client, route_id, expression), owning the <code>tree</code>. The G3 API.</td>
+</tr>
+<tr>
+<td><code>dispatch</code></td>
+<td><code>HANDLERS: &amp;[(&amp;str, Handler)]</code> for the broker topics, plus the forward path.</td>
+</tr>
+<tr>
+<td><code>handlers/</code></td>
+<td><code>subscribe</code>, <code>hello</code>, <code>discovery</code> (4 queries), <code>diag</code>. Each one is <code>fn(&amp;mut State, ClientId, &amp;Frame) -&gt; Vec&lt;Action&gt;</code>.</td>
+</tr>
+<tr>
+<td><code>reply</code></td>
+<td>cJSON-compatible JSON writer for broker replies (see 5.8).</td>
+</tr>
+<tr>
+<td><code>limits</code></td>
+<td>Topic and token limits shared with validation.</td>
+</tr>
+</tbody>
+</table>
+<h3 id="34-reuse-from-rbus-rs">3.4 Reuse from rbus-rs</h3>
+<table>
+<thead>
+<tr>
+<th>From</th>
+<th>Used for</th>
+<th>Notes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>rbus-wire</code> 0.0.2 (crates.io)</td>
+<td><code>frame::{Header, Frame, FrameDecoder, Flags}</code>, <code>control::{Route, Expression, NameList, Advisory, ResultReply, TOPIC_*}</code>, <code>Limits</code></td>
+<td>Decoding requests and encoding headers. A <code>[patch.crates-io]</code> entry pointing at <code>../rbus-rs/crates/rbus-wire</code> is documented, but commented out, for co-development.</td>
+</tr>
+<tr>
+<td><code>rbus-testkit</code> (git dev-dependency on <code>PrintPractical/rbus-rs</code>, pinned)</td>
+<td><code>RawClient</code>, <code>Peer</code> for the interop tests</td>
+<td>It isn't published, so it can't come from crates.io.</td>
+</tr>
+<tr>
+<td>rbus-wire's recorded fixtures (<code>tests/fixtures/*.jsonl</code>)</td>
+<td>Replay conformance oracle (section 6)</td>
+<td>They hold real <code>to_broker</code> and <code>from_broker</code> frames from C <code>rtrouted</code>. We use them through the git dev-dependency or a pinned submodule, not by copying them.</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Not reusable as is:</strong> rbus-wire's <code>DiscoveryReply</code> cannot serialize the
+duplicate <code>"count"</code> keys that <code>_trace_origin_object</code> produces (5.8), so the
+broker writes those replies itself.</p>
+<p><strong>Clean-room rule:</strong> we reimplement from reading the C code. We never copy C
+source into this repo (the same rule rbus-rs follows). The license is
+Apache-2.0, and a NOTICE file credits rdkcentral/rbus as the protocol reference.</p>
+<hr>
+<h2 id="4-wire-basics-from-rtmessageheaderh-rtroutedc">4. Wire basics (from <code>rtMessageHeader.h</code>, <code>rtrouted.c</code>)</h2>
+<ul>
+<li>Header: <code>0xAAAA</code>, version <code>2</code>, <code>header_length</code>, seq, flags, <code>control_data</code>,
+  <code>payload_length</code>, topic, reply_topic, optional 5×u64 timestamps, trailing
+  <code>0xAAAA</code>. Big-endian. Topic is under 256 bytes. rbus-wire already implements all
+  of this.</li>
+<li>Flags used by the broker: <code>Request</code>, <code>Response</code>, <code>Undeliverable</code>.</li>
+<li>Broker control payloads are cJSON (<code>rtMessage</code>). Broker replies are
+  <code>cJSON_PrintUnformatted</code> output, <strong>without</strong> a trailing NUL
+  (<code>rtMessage.c:211-212</code>).</li>
+</ul>
+<hr>
+<h2 id="5-behaviour-to-reproduce-the-port-specification">5. Behaviour to reproduce (the port specification)</h2>
+<p>Each item is checked against the C source and becomes a test.</p>
+<h3 id="51-connection-lifecycle">5.1 Connection lifecycle</h3>
+<ul>
+<li><strong>Accept</strong> (<code>rtrouted.c:1853</code>): client ident is <code>"&lt;addr&gt;:&lt;port&gt;/&lt;fd&gt;"</code>. Inbox is
+  empty until registered. TCP sockets get <code>TCP_NODELAY</code> unless <code>-d</code> is given.</li>
+<li><strong>Read errors or EOF</strong> (<code>rtrouted.c:2156-2163</code>): remove the client, send a
+  <strong>disconnect advisory</strong>, clear <strong>all</strong> its routes and aliases.</li>
+<li><strong>Bad preamble</strong> (wrong marker or version): C resets and keeps reading
+  (<code>rtrouted.c:1714</code>). We disconnect instead (D2).</li>
+</ul>
+<h3 id="52-_rtroutedinboxsubscribe-rtroutedc826-921">5.2 <code>_RTROUTED.INBOX.SUBSCRIBE</code> (<code>rtrouted.c:826-921</code>)</h3>
+<p>Body <code>{add, topic, route_id}</code>. The topic must pass <code>validate_string</code> (length
+limit).</p>
+<ul>
+<li><code>add=1</code>, sender already has a route with this <code>route_id</code> → <strong>alias</strong>: add
+  <code>topic</code> to the tree pointing at that route, <strong>error on duplicate</strong>
+  (<code>RT_ERROR_DUPLICATE_ENTRY = 1001</code>). Logging of repeated duplicate rejects is
+  rate-limited (60 s, <code>rtrouted.c:446</code>).</li>
+<li><code>add=1</code>, new <code>route_id</code> → <strong>new route</strong> <code>{client, route_id, expression}</code>,
+  added to the tree <strong>without</strong> a duplicate check. If the expression contains
+  <code>.INBOX.</code> and the client has no inbox yet: record it as the inbox and send a
+  <strong>connect advisory</strong>.</li>
+<li><code>add=0</code> → find the sender's route with that <code>route_id</code>. If <code>topic</code> is the route's
+  expression, remove the whole route. Otherwise remove only that alias from the tree.
+  If there's no match, log "Rejected unsubscribe for unowned topic" and return
+  <code>RT_ERROR_INVALID_ARG = 3</code>. (This owner-scoped behaviour is newer than the
+  <code>v2.14.0</code> that rbus-rs pins.)</li>
+<li>If the frame has <code>Request</code> → reply <code>{"result":rc}</code> to <code>reply_topic</code>, using the reply
+  header of 5.7.</li>
+<li>Bad JSON or missing fields → <code>rc = RT_ERROR_INVALID_ARG</code>.</li>
+</ul>
+<h3 id="53-routing-tree-rtroutingtreec">5.3 Routing tree (<code>rtRoutingTree.c</code>)</h3>
+<ul>
+<li><strong>Validation</strong> (<code>validateExpression</code>): reject <code>..</code>, more than 32 tokens, or more
+  than 512 bytes → <code>RT_ERROR_INVALID_EXPRESSION = 12</code>.</li>
+<li>Tokenize on <code>.</code>. A trailing <code>.</code> yields no empty token.</li>
+<li><strong>Each node</strong> has <code>routeList</code> (exact) and <code>routeList2</code> (every route at or below
+  this node, kept up by back-propagation; the root is excluded).</li>
+<li><strong><code>{i}</code> matching</strong> (<code>getChildByName</code>, <code>:219</code>): a <code>{…}</code> node matches a
+  query token that starts with a digit, <code>[</code>, or <code>*</code>.</li>
+<li><strong>Table/property sibling rule:</strong> registering <code>{i}</code> next to a property, or the
+  reverse → <code>RT_ERROR_PROTOCOL_ERROR = 1003</code>.</li>
+<li><strong>Lookup</strong> (<code>GetTopicRoutes</code>, <code>:586</code>): topic ends in <code>.</code> → <code>routeList2</code>;
+  ends on a table node → routes of its <code>{i}</code> child; otherwise <code>routeList</code>.</li>
+<li><strong>Removal:</strong> remove a route from all its topics, pruning nodes that become empty
+  and their ancestors' <code>routeList2</code>.</li>
+<li><strong>ResolvePartialPath</strong> (<code>:796</code>): for each route in <code>routeList2</code> of the node, the
+  <code>fullName</code> of that route's <strong>first</strong> topic.</li>
+</ul>
+<h3 id="54-forwarding-rtroutedc1537-698">5.4 Forwarding (<code>rtrouted.c:1537</code>, <code>:698</code>)</h3>
+<ul>
+<li>Look up the topic. For each matching route, call its handler. Broker topics go to
+  the handler table. Client routes are forwarded: copy the header, set
+  <code>control_data = route_id</code>, keep timestamps, append the payload unchanged.</li>
+<li><strong>No match and <code>Request</code> set</strong> → bounce to the sender: <code>topic ← reply_topic</code>,
+  clear <code>Request</code>, set <code>Response | Undeliverable</code>, empty payload, then dispatch once
+  more (the <code>loop_safeguard</code>).</li>
+<li>No match and no <code>Request</code> → log at debug and drop.</li>
+<li>A topic with several routes goes to <strong>all</strong> of them, in tree order.</li>
+</ul>
+<h3 id="55-advisories-rtroutedc1363">5.5 Advisories (<code>rtrouted.c:1363</code>)</h3>
+<p><code>{"event":0|1,"inbox":"…"}</code> to <code>_RTROUTED.ADVISORY</code>, sent to every subscriber
+except the client concerned. Having no subscribers is not an error.</p>
+<h3 id="56-hello-rtroutedc924">5.6 HELLO (<code>rtrouted.c:924</code>)</h3>
+<p>Legacy: <code>{"inbox":…}</code> → add a route with <code>route_id 0</code>. It sends no advisory and no reply.</p>
+<h3 id="57-broker-replies-prep_reply_header_from_request-rtroutedc805">5.7 Broker replies (<code>prep_reply_header_from_request</code>, <code>rtrouted.c:805</code>)</h3>
+<p>The reply header has the same version and seq, <code>flags = Response</code>, <code>topic =
+request.reply_topic</code>, <code>reply_topic = request.topic</code>, and the timestamps copied.
+It is sent via <code>SendMessage</code> (<code>rtrouted.c:542</code>): every route matching the topic
+receives it, with <code>control_data</code> set to that route's id.</p>
+<h3 id="58-discovery-rtroutedc984-1246">5.8 Discovery (<code>rtrouted.c:984-1246</code>)</h3>
+<p>Replies only when <code>Request</code> is set. Key order and duplicates must match cJSON:</p>
+<table>
+<thead>
+<tr>
+<th>Topic</th>
+<th>Request</th>
+<th>Reply</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>_registered_components</code></td>
+<td>any</td>
+<td><code>{"count":N,"items":[…]}</code>: every <strong>route</strong> expression that is non-empty and doesn't start with <code>_</code>, in route order. This includes inboxes; aliases are not routes. <code>items</code> is omitted when empty.</td>
+</tr>
+<tr>
+<td><code>_RTROUTED.INBOX.QUERY</code></td>
+<td><code>{"expression":p}</code></td>
+<td><code>{"result":0,"count":N,"items":[…]}</code> per 5.3 ResolvePartialPath. Invalid → <code>{"result":1}</code>.</td>
+</tr>
+<tr>
+<td><code>_enumerate_elements</code></td>
+<td><code>{"expression":route}</code></td>
+<td>the route with that exact expression → <code>{"count":N,"items":[fullName…]}</code> of its topics, or <code>{"count":0}</code>.</td>
+</tr>
+<tr>
+<td><code>_trace_origin_object</code></td>
+<td><code>{"count":k,"items":[…]}</code></td>
+<td><code>{"result":0</code>, then <strong>for each name</strong> <code>,"count":c</code> followed by its route expressions appended to one <code>items</code> array. cJSON appends the duplicate keys, so the key order is <code>result, count, items, count, count…</code>. A bad item → <code>{"result":1}</code>. <code>k ≤ 0</code> → <code>{"result":1}</code>.</td>
+</tr>
+</tbody>
+</table>
+<p>The exact byte layout is fixed by the recorded fixtures (<code>discovery.jsonl</code>),
+not by this table.</p>
+<h3 id="59-diagnostics-rtroutedc1248-1361-rtrouter_diagh">5.9 Diagnostics (<code>rtrouted.c:1248-1361</code>, <code>rtrouter_diag.h</code>)</h3>
+<ul>
+<li>The sender's inbox must start with <code>rt_diag.</code>.</li>
+<li>Body key <code>_RTROUTED.INBOX.DIAG.KEY</code> holds the command;
+  <code>_RTROUTED.INBOX.DIAG.VALUE</code> holds the argument.</li>
+<li>Every command except <code>heartbeat</code> requires a <strong>unix</strong> peer whose uid is 0 or the
+  broker's euid (<code>SO_PEERCRED</code>). We use tokio's <code>UnixStream::peer_cred()</code>.</li>
+<li>Commands: <code>enableVerboseLogs</code>, <code>disableVerboseLogs</code>, <code>logRoutingStats</code>,
+  <code>logRoutingTopics</code>, <code>logRoutingRoutes</code>, <code>enableTrafficMonitor</code>,
+  <code>disableTrafficMonitor</code>, <code>addNewListener</code> (value = URI), <code>heartbeat</code>, <code>shutdown</code>,
+  and <code>dumpBenchmarkData</code> / <code>resetBenchmarkData</code> (no-ops).</li>
+<li>There is never a reply.</li>
+</ul>
+<h3 id="510-traffic-monitor-rtroutedc615">5.10 Traffic monitor (<code>rtrouted.c:615</code>)</h3>
+<p>Enabled at startup if <code>/nvram/rtrouted_traffic_monitor</code> exists, or by diag. Each
+forwarded frame appends one line to <code>/tmp/rtrouted_traffic_monitor</code>:
+<code>counter sender_inbox dest_inbox topic reply_topic len [payload]</code>. Printable runs
+are quoted and other bytes written as <code>0x%x</code>. File safety: <code>O_NOFOLLOW</code>, mode
+0600, regular file, owned by euid, <code>nlink == 1</code>. Otherwise refuse.</p>
+<h3 id="511-process-setup-main-rtroutedc1906">5.11 Process setup (<code>main</code>, <code>rtrouted.c:1906</code>)</h3>
+<ul>
+<li>Exclusive non-blocking <code>flock</code> on <code>/tmp/rtrouted.pid</code>. If it is held → exit code
+  12.</li>
+<li><code>mkdir /tmp/.rbus</code> (mode 0755). An existing directory is fine.</li>
+<li>CLI: <code>-f/--foreground</code>, <code>-d/--no-delay</code>, <code>-l/--log-level</code>, <code>-r/--debug-route</code>,
+  <code>-s/--socket</code> (repeatable; the unix socket is moved first), <code>-c/--config</code>
+  (default <code>/etc/rtrouted.conf</code>), <code>-h/--help</code>.</li>
+<li>If a config file exists, it <strong>replaces</strong> the CLI listeners: <code>listeners[].uri</code>,
+  <code>log_level</code>. With neither, listen on <code>unix:///tmp/rtrouted</code>.</li>
+<li>Unix listener: <code>chmod 0666</code> (<code>rtrouteBase.c:136</code>). TCP bind retries 18× at 10 s
+  for listeners after the first (<code>rtrouteBase.c:40</code>).</li>
+</ul>
+<hr>
+<h2 id="6-deliberate-divergences-from-c">6. Deliberate divergences from C</h2>
+<table>
+<thead>
+<tr>
+<th>ID</th>
+<th>C behaviour</th>
+<th>rbus-broker-rs</th>
+<th>Why</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>D1</td>
+<td>A zero-length payload is never dispatched; that client's stream appears to stall (<code>rtrouted.c:1663</code> early return).</td>
+<td>Dispatched normally.</td>
+<td>It's a bug. No client depends on it.</td>
+</tr>
+<tr>
+<td>D2</td>
+<td>Bad marker or version → reset and continue mid-stream.</td>
+<td>Disconnect the client.</td>
+<td>The stream can't be resynchronized.</td>
+</tr>
+<tr>
+<td>D3</td>
+<td>Payloads grow the buffer without bound (<code>realloc</code>).</td>
+<td><code>Limits::max_payload</code> (8 MiB default, configurable) → disconnect.</td>
+<td>Memory safety under hostile peers.</td>
+</tr>
+<tr>
+<td>D4</td>
+<td>Blocking <code>sendmsg</code> on one thread.</td>
+<td>Bounded per-client queue; a full queue disconnects that client.</td>
+<td>G5.</td>
+</tr>
+<tr>
+<td>D5</td>
+<td><code>fd ≥ FD_SETSIZE</code> is rejected; listen backlog is 4.</td>
+<td>No fd limit; backlog 128.</td>
+<td>No <code>select</code>. rbus-rs already retries <code>EAGAIN</code>, and C blocks in <code>connect</code>.</td>
+</tr>
+<tr>
+<td>D6</td>
+<td><code>-r</code> pushes a <code>&gt;</code> route into <code>gRoutes</code> but never into the tree, so it does nothing (<code>rtrouted.c:2026-2033</code>).</td>
+<td><code>-r</code> enables the traffic monitor.</td>
+<td>Gives the flag its evident meaning.</td>
+</tr>
+<tr>
+<td>D7</td>
+<td>Daemonizes unless <code>-f</code>.</td>
+<td>Always runs in the foreground.</td>
+<td>No <code>fork</code>/<code>unsafe</code>.</td>
+</tr>
+<tr>
+<td>D8</td>
+<td>When forwarding to a destination fails with <code>EBADF</code>, the <strong>sender's</strong> routes are cleared (<code>rtRouted_ClearClientRoutes(clnt)</code>, <code>rtrouted.c:1580-1581</code>), and that happens while the loop is still iterating a route list borrowed from the tree. It clears the wrong client and possibly causes a use-after-free (not confirmed by running).</td>
+<td>A failed write disconnects the <strong>destination</strong>. The target list is collected before any action runs.</td>
+<td>A bug; G3/G4 remove the hazard.</td>
+</tr>
+</tbody>
+</table>
+<p>Every divergence is documented in the README and covered by a test that asserts
+the Rust behaviour.</p>
+<hr>
+<h2 id="7-testing-strategy">7. Testing strategy</h2>
+<ol>
+<li><strong>Unit tests</strong> in <code>broker-core</code> for every rule in section 5, named after the
+   rule (<code>s5_3_table_curly_matches_alias</code>).</li>
+<li><strong>Model-based property tests</strong> (proptest): random sequences of
+   add, alias, remove and lookup on the arena tree, compared against a naive
+   reference model (a list of <code>(pattern, route)</code> pairs with explicit matching
+   rules).</li>
+<li><strong>Replay conformance:</strong> for each rbus-wire fixture, feed the <code>to_broker</code>
+   frames of every connection into <code>Broker::handle</code> and require the broker-originated
+   <code>from_broker</code> frames to match byte for byte. This covers registration replies,
+   undeliverable bounces and discovery. Forwarded frames must also be identical,
+   with no normalization.</li>
+<li><strong>Hostile input:</strong> truncated frames, huge lengths, bad JSON, over-long topics,
+   33-token expressions. The broker must not panic and must disconnect where D2 or D3
+   say so.</li>
+<li><strong>Interop (container, Linux):</strong> build C rbus <code>v2.14.0-16</code> in a container, start
+   <strong>our</strong> broker in place of <code>rtrouted</code>, and run:
+   - the rbus sample provider/consumer pairs (7 pairs, <code>rbus/README.md</code>);
+   - <code>rbuscli</code> scripted sessions;
+   - <code>rbusTestProvider</code> / <code>rbusTestConsumer</code> (rbus's own conformance suite);
+   - <strong>the full rbus-rs interop suite</strong> (<code>rbus-rs/scripts/interop.sh</code>) with its
+     broker swapped for ours. This is the main acceptance gate.</li>
+<li><strong>Differential runs:</strong> the same scripted <code>RawClient</code> session against C
+   <code>rtrouted</code> and ours; compare the normalized transcripts.</li>
+<li><strong>Gates:</strong> <code>cargo fmt --check</code>, <code>clippy -D warnings</code>, tests, and 90 % line
+   coverage on <code>broker-core</code> (cargo-llvm-cov).</li>
+</ol>
+<hr>
+<h2 id="8-milestones">8. Milestones</h2>
+<p>Each milestone ends with the gates green and an independent verification run.</p>
+<table>
+<thead>
+<tr>
+<th>M</th>
+<th>Deliverable</th>
+<th>Exit criteria</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>M0</td>
+<td>Repo skeleton: workspace, two crates, lints (<code>forbid(unsafe_code)</code>), CI (fmt, clippy, test), LICENSE, NOTICE, README, CLAUDE.md, <code>.claude/bin</code> worker scripts.</td>
+<td><code>cargo build</code> and <code>cargo test</code> pass, and CI is green on GitHub.</td>
+</tr>
+<tr>
+<td>M1</td>
+<td><code>broker-core::tree</code>: arena tree, validation, <code>{i}</code> matching, sibling rule, lookup, removal and pruning, partial-path resolution.</td>
+<td>Unit tests for 5.3 plus the proptest model pass.</td>
+</tr>
+<tr>
+<td>M2</td>
+<td><code>state</code>, <code>dispatch</code>, handlers for SUBSCRIBE, HELLO, forwarding, undeliverable, advisories, disconnect.</td>
+<td>Unit tests for 5.1-5.7; replay passes for registration and undeliverable fixtures.</td>
+</tr>
+<tr>
+<td>M3</td>
+<td><code>rtrouted-rs</code> shell: unix listener, reader/writer tasks, core task, CLI, pid lock, <code>/tmp/.rbus</code>.</td>
+<td>An rbus-rs consumer and provider talk through our broker (a local test with no container).</td>
+</tr>
+<tr>
+<td>M4</td>
+<td>Discovery handlers and the <code>reply</code> cJSON writer.</td>
+<td><code>discovery.jsonl</code> replays byte-exact.</td>
+</tr>
+<tr>
+<td>M5</td>
+<td>C interop container and scripts; samples, rbuscli, rbusTest* suite.</td>
+<td>All pass against our broker.</td>
+</tr>
+<tr>
+<td>M6</td>
+<td>TCP listeners and the config file.</td>
+<td>Unit tests for config parsing; TCP interop with a C client.</td>
+</tr>
+<tr>
+<td>M7</td>
+<td>Diagnostics (with peer credentials) and the traffic monitor.</td>
+<td>Tests for every diag command and the file-safety refusals.</td>
+</tr>
+<tr>
+<td>M8</td>
+<td>Hardening: limits, slow-client policy, hostile-input suite, latency/throughput benchmark against C <code>rtrouted</code>, docs.</td>
+<td>The rbus-rs interop suite passes in full against our broker; benchmark numbers recorded.</td>
+</tr>
+</tbody>
+</table>
+<hr>
+<h2 id="9-how-the-work-runs">9. How the work runs</h2>
+<ul>
+<li>I (the lead) own the plan, every design decision and the reviews. Code goes
+  through <code>codex-worker</code> / <code>opencode-worker</code> briefs, each limited to one module or
+  file. Verification always runs on the other engine.</li>
+<li>The worker scripts (<code>codex-worker</code>, <code>opencode-worker</code>, <code>codex-reviewer</code>),
+  their agent files and the OpenCode guard agent (<code>.opencode/agents/em-worker.md</code>)
+  are in the repo. <code>.claude/</code> is git-ignored except <code>agents/</code> and <code>bin/</code>.</li>
+<li>The worker harness forbids workers from staging, committing or pushing. Git
+  steps are therefore run by the lead, one step at a time (stage named files, check
+  the list, commit, check, push), never <code>git add -A</code>.</li>
+<li>Docker or Podman is needed for M5 and later. Workers can't run it, so those
+  steps go to you as exact commands.</li>
+</ul>
+<hr>
+<h2 id="10-open-questions-and-risks">10. Open questions and risks</h2>
+<ol>
+<li><strong>Fixture access.</strong> rbus-testkit and the fixtures live in <code>PrintPractical/rbus-rs</code>
+   (not your account). A git dev-dependency or submodule pinned to <code>bed32d7</code>
+   works, but it ties CI to that repo. The alternative is to record our own fixtures
+   with <code>rbus-record</code> in M5.</li>
+<li><strong>Reply byte-exactness beyond the fixtures.</strong> For paths with no recording
+   (diag never replies; bad-input error replies), we rely on reading cJSON's
+   output rules. Differential runs (7.6) cover them.</li>
+<li><strong>Routing-tree ordering.</strong> Several replies list routes "in tree order". The arena
+   must keep C's insertion order exactly, or discovery replies differ.</li>
+<li><strong>Crate and binary names.</strong> Proposed: crates <code>rbus-broker-core</code>, <code>rbus-broker</code>;
+   binary <code>rtrouted-rs</code>. A binary named <code>rtrouted</code> is a packaging choice, left for later.</li>
+<li><strong>MSRV and edition:</strong> edition 2024, MSRV 1.85 (matching rbus-rs).</li>
+</ol>
+</main></div></body></html>

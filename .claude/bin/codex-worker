@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# Implementation worker on the OpenAI Codex CLI. Local only (.claude/ is git-ignored).
+set -euo pipefail
+source "$(dirname "$(readlink -f "$0")")/worker-common.sh"
+
+tiers='Environment:
+  CODEX_WORKER_TIER     primary (default) | fast | escalate
+                          primary   gpt-6.2-sol   medium  feature work, multi-file edits
+                          fast      gpt-6-luna    low     tests, mechanical edits, boilerplate
+                          escalate  gpt-6.2-sol   high    stuck in a failing-test loop (no Astra: quota)
+  CODEX_WORKER_MODEL    override the tier model (Astra models are refused)
+  CODEX_WORKER_EFFORT   override the tier effort (low|medium|high|xhigh|max)
+  CODEX_WORKER_SANDBOX  workspace-write (default) | bypass'
+
+if [[ $# -lt 2 || $# -gt 3 || -z "$1" || -z "$2" ]]; then wc_usage codex-worker "$tiers"; exit 2; fi
+command -v codex >/dev/null || { echo "error: codex CLI not found on PATH" >&2; exit 127; }
+
+dest="$1"; prompt="$2"
+case "${CODEX_WORKER_TIER:-primary}" in
+    primary)  model=gpt-6.2-sol;   effort=medium ;;
+    fast)     model=gpt-6-luna;    effort=low ;;
+    escalate) model=gpt-6.2-sol;   effort=high ;;
+    *) echo "error: unknown CODEX_WORKER_TIER: $CODEX_WORKER_TIER" >&2; exit 2 ;;
+esac
+model="${CODEX_WORKER_MODEL:-$model}"
+effort="${CODEX_WORKER_EFFORT:-$effort}"
+wc_refuse_astra "$model"
+case "${CODEX_WORKER_SANDBOX:-workspace-write}" in
+    workspace-write) sandbox=(--sandbox workspace-write) ;;
+    bypass)          sandbox=(--dangerously-bypass-approvals-and-sandbox) ;;
+    *) echo "error: unknown CODEX_WORKER_SANDBOX: $CODEX_WORKER_SANDBOX" >&2; exit 2 ;;
+esac
+
+wc_prepare codex-worker "${3:-}"
+echo "codex-worker model: $model ($effort)" >&2
+
+wc_start=$SECONDS
+status=0
+codex exec --ephemeral "${sandbox[@]}" \
+    -m "$model" -c "model_reasoning_effort=\"$effort\"" \
+    -C "$repo_root" -o "$report_file" \
+    -- "${persona_text}${prompt}${wc_guard}" </dev/null >&2 || status=$?
+
+wc_finish codex-worker "$model#$effort" "$status"

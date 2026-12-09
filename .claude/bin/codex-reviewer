@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# Read-only Codex review. Output goes under .claude/tasks/ (git-ignored). Local only.
+# The review is the last message; the full transcript goes to <review>.log.
+set -euo pipefail
+umask 077
+if [[ $# -ne 1 || -z "$1" ]]; then
+    echo "Usage: codex-reviewer '<review task prompt>'" >&2
+    echo "  CODEX_REVIEWER_MODEL (default gpt-6.2-sol), CODEX_REVIEWER_EFFORT (default high)" >&2
+    exit 2
+fi
+command -v codex >/dev/null || { echo "error: codex CLI not found on PATH" >&2; exit 127; }
+
+repo_root="$(git rev-parse --show-toplevel)"
+model="${CODEX_REVIEWER_MODEL:-gpt-6.2-sol}"
+effort="${CODEX_REVIEWER_EFFORT:-high}"
+if [[ "${model,,}" == *astra* ]]; then
+    echo "error: Astra models are blocked in this repo (quota): $model" >&2
+    exit 2
+fi
+mkdir -p "$repo_root/.claude/tasks"
+report_file="$(mktemp "$repo_root/.claude/tasks/codex-review.XXXXXX.md")"
+
+status=0
+codex exec --ephemeral --sandbox read-only \
+    -m "$model" -c "model_reasoning_effort=\"$effort\"" \
+    -C "$repo_root" --output-last-message "$report_file" \
+    -- "$1" </dev/null >"$report_file.log" 2>&1 || status=$?
+if [[ ! -s "$report_file" ]]; then
+    rm -f "$report_file"
+    echo "error: codex review produced no output (exit $status); transcript: $report_file.log" >&2
+    [[ $status -eq 0 ]] && status=1
+    exit "$status"
+fi
+echo "codex review ($model, $effort) written to: $report_file" >&2
+echo "codex transcript: $report_file.log" >&2
+echo "codex review exit: $status" >&2
+exit "$status"

@@ -1,0 +1,115 @@
+#!/usr/bin/env bash
+# Implementation worker on the OpenCode CLI (OpenCode Go models). Local only.
+set -euo pipefail
+source "$(dirname "$(readlink -f "$0")")/worker-common.sh"
+
+tiers='Environment:
+  OPENCODE_WORKER_TIER   primary (default) | volume | escalate | volume-ds | escalate-ds
+                           primary      opencode-go/mimo-v2.6-pro        (no effort variants)
+                           volume       opencode-go/glm-5.3-flash#low
+                           escalate     opencode-go/glm-5.3#high
+                           volume-ds    opencode-go/deepseek-v4.1-flash#low
+                           escalate-ds  opencode-go/deepseek-v4-pro#high
+                         The -ds tiers need the Global region enabled in the
+                         OpenCode console (privacy settings); until then they fail.
+  OPENCODE_WORKER_MODEL  override, as provider/model[#variant]; Astra is refused
+                         (variants: GLM low|high|max; DeepSeek V4.1 Flash low|high|max;
+                         DeepSeek V4 Pro high|max; MiMo none)
+
+Permissions: runs as the em-worker agent (.opencode/agents/em-worker.md, git-
+ignored). Its shell rules deny git staging/history/branch/remote commands,
+recursive rm, docker, sudo and any command naming .claude/ or .opencode/; its
+edit rules deny writes under .claude/ and .opencode/. Other requests are
+auto-approved (--auto) unless OpenCode itself marks them as needing approval.
+The shell rules match command text: guard rails against mistakes, not a sandbox.'
+
+if [[ $# -lt 2 || $# -gt 3 || -z "$1" || -z "$2" ]]; then wc_usage opencode-worker "$tiers"; exit 2; fi
+command -v opencode >/dev/null || { echo "error: opencode CLI not found on PATH" >&2; exit 127; }
+command -v python3 >/dev/null || { echo "error: python3 not found (needed to read opencode's JSON output)" >&2; exit 127; }
+
+dest="$1"; prompt="$2"
+case "${OPENCODE_WORKER_TIER:-primary}" in
+    primary)  model=opencode-go/mimo-v2.6-pro ;;
+    volume)   model='opencode-go/glm-5.3-flash#low' ;;
+    escalate) model='opencode-go/glm-5.3#high' ;;
+    volume-ds)   model='opencode-go/deepseek-v4.1-flash#low' ;;
+    escalate-ds) model='opencode-go/deepseek-v4-pro#high' ;;
+    *) echo "error: unknown OPENCODE_WORKER_TIER: $OPENCODE_WORKER_TIER" >&2; exit 2 ;;
+esac
+model="${OPENCODE_WORKER_MODEL:-$model}"
+wc_refuse_astra "$model"
+
+wc_prepare opencode-worker "${3:-}"
+if [[ ! -f "$repo_root/.opencode/agents/em-worker.md" ]]; then
+    echo "error: missing $repo_root/.opencode/agents/em-worker.md (the guarded agent)" >&2
+    exit 1
+fi
+echo "opencode-worker model: $model (agent em-worker)" >&2
+
+events="$(mktemp "${TMPDIR:-/tmp}/opencode-worker.XXXXXX.jsonl")"
+wc_tmp+=("$events")
+
+wc_start=$SECONDS
+status=0
+(cd "$repo_root" && opencode run --archived --auto --agent em-worker \
+    --format json -m "$model" --title "worker: $(basename "$dest")" \
+    -- "${persona_text}${prompt}${wc_guard}") </dev/null >"$events" || status=$?
+
+# The report is the text of the last assistant message in the event stream.
+# Text parts are keyed by part id; a later event for the same part replaces the
+# earlier one when it extends it (snapshots), and is appended otherwise (deltas).
+# Error events and denied tool calls are listed after the report.
+parse_status=0
+python3 -I - "$events" >"$report_file" <<'EOF' || parse_status=$?
+import json, sys
+parts, msg_parts, last_msg, last_any, notes = {}, {}, None, None, []
+for line in open(sys.argv[1], encoding="utf-8", errors="replace"):
+    try:
+        ev = json.loads(line)
+    except ValueError:
+        if line.strip():
+            notes.append("unparsed output line: " + line.strip()[:300])
+        continue
+    part = ev.get("part") or {}
+    if part.get("messageID"):
+        last_any = part["messageID"]
+    if ev.get("type") == "text" and part.get("text") is not None:
+        pid, mid, text = part.get("id"), part.get("messageID"), part["text"]
+        old = parts.get(pid)
+        parts[pid] = text if old is None or text.startswith(old) else old + text
+        msg_parts.setdefault(mid, [])
+        if pid not in msg_parts[mid]:
+            msg_parts[mid].append(pid)
+        last_msg = mid
+    elif ev.get("type") == "error":
+        notes.append("opencode error: " + json.dumps(ev.get("error", ev))[:1000])
+    elif part.get("type") == "tool":
+        state = part.get("state") or {}
+        if state.get("status") == "error" and "Permission denied" in str(state.get("error")):
+            notes.append("denied tool call: %s %s" % (part.get("tool"), json.dumps(state.get("input"))[:300]))
+# The report must be the text of the LAST assistant message. If that message
+# has no text (the run ended on a tool step), fail, and show the latest earlier
+# text only as context.
+def joined(mid):
+    return "\n\n".join(parts[p] for p in msg_parts.get(mid, []))
+text = joined(last_any) if last_any is not None else ""
+if text.strip():
+    print(text)
+else:
+    print("(the worker's final message has no text: no report)")
+    if last_msg is not None and joined(last_msg).strip():
+        print("\n---\nEarlier assistant text (progress, NOT a report):\n")
+        print(joined(last_msg))
+if notes:
+    print("\n\n---\nHarness notes (from the opencode event stream, not the worker):")
+    for n in notes:
+        print("- " + n)
+sys.exit(0 if text.strip() else 3)
+EOF
+# No assistant text means no report, even if opencode exited 0.
+if [[ $status -eq 0 && $parse_status -ne 0 ]]; then
+    echo "error: opencode exited 0 but its final message has no text (no report)" >&2
+    status=1
+fi
+
+wc_finish opencode-worker "$model" "$status"
