@@ -5,3 +5,6 @@
 .claude/*
 !.claude/agents/
 !.claude/bin/
+
+# Worker reports (local only).
+/tasks/
