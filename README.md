@@ -8,5 +8,5 @@ replacement that existing C and Rust rbus clients use unchanged.
 [`docs/PLAN.html`](docs/PLAN.html). Download it or open it locally; GitHub
 shows HTML files as source.
 
-rbus-broker-rs is an independent, clean-room reimplementation. The C sources of
+rbus-broker-rs is an independent reimplementation. The C sources of
 rdkcentral/rbus serve as the protocol reference; no rbus code is copied.

@@ -1,0 +1,7 @@
+rbus-broker-rs
+Copyright 2026 The rbus-broker-rs authors
+
+This product is an independent reimplementation of rtrouted, the message
+broker of RDK's rbus (https://github.com/rdkcentral/rbus), which is licensed
+under the Apache License, Version 2.0. The rbus sources were used as a
+protocol reference only; no rbus code is included in this product.

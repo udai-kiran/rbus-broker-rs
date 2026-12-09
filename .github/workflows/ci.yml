@@ -1,0 +1,93 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: -D warnings
+
+jobs:
+  # The worker harness scripts under .claude/bin.
+  scripts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: bash syntax
+        run: for f in .claude/bin/*; do bash -n "$f"; done
+      - name: shellcheck (errors only)
+        run: shellcheck -s bash -S error .claude/bin/*
+
+  # Rust gates. They are skipped until the Cargo workspace exists.
+  # Remove the workspace guards (here and in msrv) in the change that adds Cargo.toml.
+  rust:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: ws
+        name: detect workspace
+        run: |
+          if [ -f Cargo.toml ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::No Cargo.toml yet; Rust checks skipped."
+          fi
+      - if: steps.ws.outputs.present == 'true'
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - if: steps.ws.outputs.present == 'true'
+        uses: Swatinem/rust-cache@v2
+      - if: steps.ws.outputs.present == 'true'
+        name: fmt
+        run: cargo fmt --all --check
+      - if: steps.ws.outputs.present == 'true'
+        name: clippy
+        run: cargo clippy --workspace --all-targets --all-features -- -D warnings
+      - if: steps.ws.outputs.present == 'true'
+        name: test
+        run: cargo test --workspace --all-features
+      - if: steps.ws.outputs.present == 'true'
+        name: doc
+        run: cargo doc --workspace --no-deps --all-features
+        env:
+          RUSTDOCFLAGS: -D warnings
+
+  msrv:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: ws
+        name: detect workspace
+        run: |
+          if [ -f Cargo.toml ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::No Cargo.toml yet; MSRV check skipped."
+          fi
+      - if: steps.ws.outputs.present == 'true'
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.85.0
+      - if: steps.ws.outputs.present == 'true'
+        uses: Swatinem/rust-cache@v2
+      - if: steps.ws.outputs.present == 'true'
+        name: check on MSRV 1.85.0
+        run: cargo +1.85.0 check --workspace --all-targets --all-features
