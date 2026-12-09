@@ -131,7 +131,7 @@ as it does against the C broker.</p>
 └── docs/
 </code></pre>
 <p>Two crates keep the I/O dependency out of <code>broker-core</code>, so <code>cargo test -p
-broker-core</code> needs no runtime and no sockets.</p>
+rbus-broker-core</code> needs no runtime and no sockets.</p>
 <h3 id="32-data-flow">3.2 Data flow</h3>
 <pre><code>             ┌──────────────── rtrouted-rs (shell) ─────────────────┐
 socket ──►  reader task ── FrameDecoder (rbus-wire) ──┐               │
@@ -214,7 +214,7 @@ Action = Send { client, bytes } | Disconnect { client }
 </tr>
 <tr>
 <td>rbus-wire's recorded fixtures (<code>tests/fixtures/*.jsonl</code>)</td>
-<td>Replay conformance oracle (section 6)</td>
+<td>Replay conformance oracle (section 7)</td>
 <td>They hold real <code>to_broker</code> and <code>from_broker</code> frames from C <code>rtrouted</code>. We use them through the git dev-dependency or a pinned submodule, not by copying them.</td>
 </tr>
 </tbody>
@@ -222,7 +222,7 @@ Action = Send { client, bytes } | Disconnect { client }
 <p><strong>Not reusable as is:</strong> rbus-wire's <code>DiscoveryReply</code> cannot serialize the
 duplicate <code>"count"</code> keys that <code>_trace_origin_object</code> produces (5.8), so the
 broker writes those replies itself.</p>
-<p><strong>Clean-room rule:</strong> we reimplement from reading the C code. We never copy C
+<p><strong>Independent-reimplementation rule:</strong> we reimplement from reading the C code. We never copy C
 source into this repo (the same rule rbus-rs follows). The license is
 Apache-2.0, and a NOTICE file credits rdkcentral/rbus as the protocol reference.</p>
 <hr>
@@ -450,24 +450,28 @@ the Rust behaviour.</p>
    reference model (a list of <code>(pattern, route)</code> pairs with explicit matching
    rules).</li>
 <li><strong>Replay conformance:</strong> for each rbus-wire fixture, feed the <code>to_broker</code>
-   frames of every connection into <code>Broker::handle</code> and require the broker-originated
-   <code>from_broker</code> frames to match byte for byte. This covers registration replies,
-   undeliverable bounces and discovery. Forwarded frames must also be identical,
-   with no normalization.</li>
+   frames of every connection into <code>Broker::handle</code>. For each connection, the
+   complete sequence of frames the broker emits must equal its recorded
+   <code>from_broker</code> sequence byte for byte: the same frames, the same count, the same
+   order, with no normalization. This covers registration replies, undeliverable
+   bounces, discovery and forwarded frames, and catches a dropped delivery.</li>
 <li><strong>Hostile input:</strong> truncated frames, huge lengths, bad JSON, over-long topics,
    33-token expressions. The broker must not panic and must disconnect where D2 or D3
    say so.</li>
 <li><strong>Interop (container, Linux):</strong> build C rbus <code>v2.14.0-16</code> in a container, start
    <strong>our</strong> broker in place of <code>rtrouted</code>, and run:
-   - the rbus sample provider/consumer pairs (7 pairs, <code>rbus/README.md</code>);
-   - <code>rbuscli</code> scripted sessions;
-   - <code>rbusTestProvider</code> / <code>rbusTestConsumer</code> (rbus's own conformance suite);
-   - <strong>the full rbus-rs interop suite</strong> (<code>rbus-rs/scripts/interop.sh</code>) with its
+<ul>
+<li>the rbus sample provider/consumer pairs (7 pairs, <code>rbus/README.md</code>);</li>
+<li><code>rbuscli</code> scripted sessions;</li>
+<li><code>rbusTestProvider</code> / <code>rbusTestConsumer</code> (rbus's own conformance suite);</li>
+<li><strong>the full rbus-rs interop suite</strong> (<code>rbus-rs/scripts/interop.sh</code>) with its
      broker swapped for ours. This is the main acceptance gate.</li>
+</ul></li>
 <li><strong>Differential runs:</strong> the same scripted <code>RawClient</code> session against C
    <code>rtrouted</code> and ours; compare the normalized transcripts.</li>
 <li><strong>Gates:</strong> <code>cargo fmt --check</code>, <code>clippy -D warnings</code>, tests, and 90 % line
-   coverage on <code>broker-core</code> (cargo-llvm-cov).</li>
+   coverage on <code>rbus-broker-core</code> (cargo-llvm-cov). The coverage gate is enforced in
+   CI from M1, when the crate gets its first code; M0 has no coverage gate.</li>
 </ol>
 <hr>
 <h2 id="8-milestones">8. Milestones</h2>
