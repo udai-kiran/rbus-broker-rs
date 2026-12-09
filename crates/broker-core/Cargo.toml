@@ -1,0 +1,15 @@
+[package]
+name = "rbus-broker-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+description = "Sans-I/O routing core of rbus-broker-rs, a Rust port of rtrouted."
+
+[dev-dependencies]
+rbus-wire = { workspace = true }
+
+[lints]
+workspace = true
