@@ -1,0 +1,22 @@
+[workspace]
+resolver = "3"
+members = ["crates/broker-core", "crates/broker-net", "crates/rtrouted-rs"]
+
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.85"
+license = "Apache-2.0"
+repository = "https://github.com/udai-kiran/rbus-broker-rs"
+publish = false
+
+[workspace.dependencies]
+rbus-wire = "0.0.2"
+
+# Co-development with a local rbus-rs checkout. Uncomment locally; never commit uncommented.
+# [patch.crates-io]
+# rbus-wire = { path = "../rbus-rs/crates/rbus-wire" }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
