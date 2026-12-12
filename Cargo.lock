@@ -74,8 +74,7 @@ version = "0.0.0"
 [[package]]
 name = "rbus-wire"
 version = "0.0.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "11ab6e083643bbd1f27b9dd8c4d995b6bc29ae4d0039557b364f68053ffee6ee"
+source = "git+https://github.com/udai-kiran/rbus-rs?rev=5af7d97007650659e9ef8025b0dbe04d6cf41ecd#5af7d97007650659e9ef8025b0dbe04d6cf41ecd"
 dependencies = [
  "bytes",
  "rmp",

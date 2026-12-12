@@ -175,7 +175,7 @@ socket ◄──  writer task ◄── bounded queue ◄───────�
   entry and write queue, calls <code>handle(Connected)</code>, and only then spawns the reader
   and writer. So <code>Connected</code> precedes every frame of that connection, and any
   <code>Send</code> it returns already has a queue.</li>
-<li><strong>Reader tasks</strong> decode with <code>rbus_wire::frame::FrameDecoder</code> and send frames,
+<li><strong>Reader tasks</strong> decode with <code>rbus_wire::frame::FrameDecoder::next_raw_frame</code> and send frames,
   then EOF or the error, on one shared mpsc channel to the core task. So
   <code>Closed</code> for a read-side end comes after every frame already decoded.</li>
 <li><strong>Executing actions.</strong> The actions returned by one <code>handle</code> call run in order,
@@ -211,12 +211,12 @@ pub enum Event {               // every event also carries `now`, a monotonic ti
     Connected { client: ClientId, peer: Peer, ident: String },
                 // Peer::Unix { cred: Option&lt;Cred { uid, gid, pid }&gt; } | Peer::Tcp { addr }
                 // ident: "&lt;addr&gt;:&lt;port&gt;/&lt;n&gt;" for logs, as C builds it (5.1)
-    Frame     { client: ClientId, frame: Frame },
+    Frame     { client: ClientId, frame: RawFrame },
     Closed    { client: ClientId, reason: CloseReason },
 }
 
 pub enum Action {
-    Send       { client: ClientId, frame: Frame },  // payload is Bytes: fan-out never copies it
+    Send       { client: ClientId, frame: RawFrame },  // payload is Bytes: fan-out never copies it
     Disconnect { client: ClientId },
     Listen     { uri: String },                     // diag addNewListener
     Stop,                                           // diag shutdown (see below)
@@ -226,8 +226,8 @@ pub enum Action {
 pub enum Effect {
     SetLogLevel(Level),
     Log { level: Level, message: String },  // already filtered and throttled by the core
-    TrafficLog { sender_inbox: String, dest_inbox: String, topic: String,
-                 reply_topic: String, payload: Bytes },                   // one per forward, 5.10
+    TrafficLog { sender_inbox: String, dest_inbox: String, topic: Bytes,
+                 reply_topic: Bytes, payload: Bytes },                   // one per forward, 5.10
     RoutingDump(String),                                                  // diag logRouting*
 }
 
@@ -289,11 +289,11 @@ pub struct BrokerConfig { pub euid: u32, pub traffic_monitor: bool, pub log_leve
 </tr>
 <tr>
 <td><code>dispatch</code></td>
-<td><code>HANDLERS: &amp;[(&amp;str, Handler)]</code> for the broker topics, plus the forward path.</td>
+<td><code>HANDLERS: &amp;[(&amp;str, Handler)]</code> for the broker topics, plus the forward path. The tree lookup decides delivery and bouncing; for the internal route, the handler is chosen by exact byte comparison (5.4).</td>
 </tr>
 <tr>
 <td><code>handlers/</code></td>
-<td><code>subscribe</code>, <code>discovery</code> (4 queries), <code>diag</code>. Each one is <code>fn(&amp;mut State, ClientId, &amp;Frame) -&gt; Vec&lt;Action&gt;</code>.</td>
+<td><code>subscribe</code>, <code>discovery</code> (4 queries), <code>diag</code>. Each one is <code>fn(&amp;mut State, ClientId, &amp;RawFrame) -&gt; Vec&lt;Action&gt;</code>.</td>
 </tr>
 <tr>
 <td><code>reply</code></td>
@@ -313,7 +313,7 @@ pub struct BrokerConfig { pub euid: u32, pub traffic_monitor: bool, pub log_leve
 <pre><code>let (server, effects) = Server::builder()
     .queue_depth(256)                 // frames per client before it is disconnected
     .max_payload(8 &lt;&lt; 20)              // D3
-    .build(core);                     // any C: Core
+    .build(core)?;                    // any C: Core; rejects max_payload &gt; usize::MAX - 582
 server.listen("unix:///tmp/rtrouted", Retry::Bounded).await?;  // resolves once bound
 tokio::spawn(apply_effects(effects));  // in the binary
 server.run().await?;                  // returns after Action::Stop
@@ -322,7 +322,7 @@ server.run().await?;                  // returns after Action::Stop
 <thead><tr><th>Module</th><th>Contents</th></tr></thead>
 <tbody>
 <tr><td><code>listener</code></td><td>Parse <code>unix://</code> / <code>tcp://</code> URIs. Each bind runs in <strong>its own task</strong>, so the bind-retry policy of 5.11 (seconds of sleeping) never stalls the core task; accepting starts once the bind succeeds. <code>Retry::Bounded</code> (18 tries) for the first startup listener and runtime <code>Listen</code>; <code>Retry::Forever</code> for later startup listeners, which bind in the background while earlier ones already serve (D10). Unix: a socket file left by a dead broker is removed only if connecting to it is refused, so a live socket is never unlinked (D11); then <code>chmod 0666</code>. TCP: set <code>TCP_NODELAY</code> on every accepted stream, as C does (5.1).</td></tr>
-<tr><td><code>conn</code></td><td>Per-connection reader task (<code>FrameDecoder</code>, D2/D3) and writer task (bounded queue). The writer encodes with <code>Header::encode_into</code> and writes header and payload as two slices. It never calls <code>Frame::encode</code>, which rejects the empty payload of an undeliverable bounce.</td></tr>
+<tr><td><code>conn</code></td><td>Per-connection reader task (<code>FrameDecoder::next_raw_frame</code>, D2/D3) and writer task (bounded queue). The writer encodes with <code>RawHeader::encode_into</code> and writes header and payload as two slices. It never calls <code>RawFrame::encode</code>, which rejects the empty payload of an undeliverable bounce.</td></tr>
 <tr><td><code>server</code></td><td>The core task: owns the <code>Core</code>, the client table and queue senders; executes actions; enforces the one-<code>Connected</code>/one-<code>Closed</code> rule.</td></tr>
 <tr><td><code>effects</code></td><td>The core task never waits on the binary. <code>SetLogLevel</code> goes through a watch channel (the latest value wins, so it can't be lost). <code>Log</code>, <code>TrafficLog</code> and <code>RoutingDump</code> share one bounded channel, so they stay in order; when it is full, the record is dropped and counted, and the count is logged once the channel drains (D9).</td></tr>
 </tbody>
@@ -338,19 +338,19 @@ server.run().await?;                  // returns after Action::Stop
 </thead>
 <tbody>
 <tr>
-<td><code>rbus-wire</code> 0.0.2 (crates.io)</td>
-<td><code>frame::{Header, Frame, FrameDecoder, Flags}</code>, <code>control::{Route, Expression, NameList, Advisory, ResultReply, TOPIC_*}</code>, <code>Limits</code></td>
-<td>Decoding requests and encoding headers. A <code>[patch.crates-io]</code> entry pointing at <code>../rbus-rs/crates/rbus-wire</code> is documented, but commented out, for co-development.</td>
+<td><code>rbus-wire</code> (git dependency on <code>udai-kiran/rbus-rs</code>, <code>rev = "5af7d97007650659e9ef8025b0dbe04d6cf41ecd"</code>)</td>
+<td><code>frame::{RawHeader, RawFrame, FrameDecoder, Flags}</code>, <code>control::{Route, Expression, NameList, Advisory, ResultReply, TOPIC_*}</code>, <code>Limits</code></td>
+<td>Decoding requests and encoding headers with topics kept as raw bytes. The raw types are not in the crates.io 0.0.2 release, so we use the git dependency until an upstream release has them.</td>
 </tr>
 <tr>
-<td><code>rbus-testkit</code> (git dev-dependency on <code>PrintPractical/rbus-rs</code>, pinned)</td>
+<td><code>rbus-testkit</code> (git dev-dependency, same fork and rev as <code>rbus-wire</code>)</td>
 <td><code>RawClient</code>, <code>Peer</code> for the interop tests</td>
-<td>It isn't published, so it can't come from crates.io.</td>
+<td>It isn't published, so it can't come from crates.io. It has no <code>rbus-wire</code> dependency; we use the same fork and rev so the fixtures match the codec.</td>
 </tr>
 <tr>
 <td>rbus-wire's recorded fixtures (<code>tests/fixtures/*.jsonl</code>)</td>
 <td>Replay conformance oracle (section 7)</td>
-<td>They hold real <code>to_broker</code> and <code>from_broker</code> frames from C <code>rtrouted</code>. We use them through the git dev-dependency or a pinned submodule, not by copying them.</td>
+<td>They hold real <code>to_broker</code> and <code>from_broker</code> frames from C <code>rtrouted</code>. We use them from the fork at the pinned rev, not by copying them. <code>rbus-testkit</code> has no API that locates them, so M2 decides how the replay harness finds them (section 10).</td>
 </tr>
 </tbody>
 </table>
@@ -365,8 +365,9 @@ Apache-2.0, and a NOTICE file credits rdkcentral/rbus as the protocol reference.
 <ul>
 <li>Header: <code>0xAAAA</code>, version <code>2</code>, <code>header_length</code>, seq, flags, <code>control_data</code>,
   <code>payload_length</code>, topic, reply_topic, optional 5×u64 timestamps, trailing
-  <code>0xAAAA</code>. Big-endian. Topic is under 256 bytes. rbus-wire already implements all
-  of this.</li>
+  <code>0xAAAA</code>. Big-endian. Topic is under 256 bytes. <code>rbus-wire</code>'s raw types implement all
+  of this, with the exceptions in D12 and D14 (the legacy 52-byte fixed part and C's header
+  cap). Topics are bytes, cut at the first NUL, as in C.</li>
 <li>Flags used by the broker: <code>Request</code>, <code>Response</code>, <code>Undeliverable</code>.</li>
 <li>Broker control payloads are cJSON (<code>rtMessage</code>). Broker replies are
   <code>cJSON_PrintUnformatted</code> output, <strong>without</strong> a trailing NUL
@@ -386,11 +387,13 @@ Apache-2.0, and a NOTICE file credits rdkcentral/rbus as the protocol reference.
 <li><strong>Read errors or EOF</strong> (<code>rtrouted.c:2156-2163</code>): remove the client, send a
   <strong>disconnect advisory</strong>, clear <strong>all</strong> its routes and aliases.</li>
 <li><strong>Bad preamble</strong> (wrong marker or version): C resets and keeps reading
-  (<code>rtrouted.c:1714</code>). We disconnect instead (D2).</li>
+  (<code>rtrouted.c:1714</code>). We disconnect instead (D2). We also disconnect on any other
+  header decode failure (D2), including a fixed part that isn't 32 or 72 bytes (D12), and on
+  an announced header longer than 582 bytes (D14).</li>
 </ul>
 <h3 id="52-_rtroutedinboxsubscribe-rtroutedc826-921">5.2 <code>_RTROUTED.INBOX.SUBSCRIBE</code> (<code>rtrouted.c:826-921</code>)</h3>
-<p>Body <code>{add, topic, route_id}</code>. The topic must pass <code>validate_string</code> (length
-limit).</p>
+<p>Body <code>{add, topic, route_id}</code>. The topic must pass <code>validate_string</code> (printable
+ASCII and a length limit, below).</p>
 <ul>
 <li><code>add=1</code>, sender already has a route with this <code>route_id</code> → <strong>alias</strong>: add
   <code>topic</code> to the tree pointing at that route, <strong>error on duplicate</strong>
@@ -405,8 +408,22 @@ limit).</p>
   If there's no match, log "Rejected unsubscribe for unowned topic" and return
   <code>RT_ERROR_INVALID_ARG = 3</code>. (This owner-scoped behaviour is newer than the
   <code>v2.14.0</code> that rbus-rs pins.)</li>
+<li><strong>Instance aliases use the table name.</strong> With <code>A.{i}.Seed</code> registered, the
+  alias <code>A.1.Name</code> is stored as <code>A.{i}.Name</code> (<code>rtRoutingTree.c:256</code>,
+  <code>:64-68</code>). Removal compares that stored name literally, ignoring one trailing
+  <code>.</code> (<code>:720-731</code>), so unsubscribing the alias <code>A.1.Name</code> answers 3 and
+  <code>A.{i}.Name</code> removes it. While the alias is registered, a second alias <code>A.2.Name</code> is a duplicate (1001)
+  (<code>s5_2_instance_alias_removed_by_table_name</code>).</li>
+<li><strong>Empty expression.</strong> <code>"topic":""</code> (or one that starts with an escaped NUL) passes
+  <code>validate_string</code>. A new route is kept and answers 0 but has no tree entry
+  (<code>rtRoutingTree.c:543</code>), so a later SUBSCRIBE with the same <code>route_id</code> is an alias. An
+  empty alias answers 0 and adds nothing
+  (<code>s5_2_empty_expression_has_no_tree_entry</code>).</li>
 <li>If the frame has <code>Request</code> → reply <code>{"result":rc}</code> to <code>reply_topic</code>, using the reply
   header of 5.7.</li>
+<li><code>validate_string</code> sees a C string: check only the bytes before the first NUL (an
+  escaped <code>\u0000</code> in the JSON ends the topic), which must be printable ASCII and
+  under 128 bytes. That prefix is the registered name.</li>
 <li>Two validation stages, as in C. First parse the body as any JSON value; if that
   fails → <code>rc = RT_ERROR = 1</code> (<code>rtrouted.c:836-840</code>). Then read <code>add</code>, <code>topic</code> and
   <code>route_id</code> and check the topic with <code>validate_string</code>, which requires printable
@@ -422,16 +439,48 @@ limit).</p>
 <li><strong>Validation</strong> (<code>validateExpression</code>): reject <code>..</code>, more than 32 tokens, or more
   than 512 bytes → <code>RT_ERROR_INVALID_EXPRESSION = 12</code>.</li>
 <li>Tokenize on <code>.</code>. A trailing <code>.</code> yields no empty token.</li>
-<li><strong>Each node</strong> has <code>routeList</code> (exact) and <code>routeList2</code> (every route at or below
+<li><strong>Each node</strong> has <code>routeList</code> (exact) and <code>routeList2</code> (every route strictly below
   this node, kept up by back-propagation; the root is excluded).</li>
+<li><strong><code>routeList2</code> order depends on history.</strong> A route is appended to an ancestor the
+  first time it is added below it, never twice (<code>:304-322</code>). Removing an alias drops it
+  from an ancestor only when no direct child still holds it (<code>:333-351</code>). After
+  <code>A.X→R1</code>, <code>A.Y→R2</code>, <code>A.Z→R1</code> and the removal of alias <code>A.X</code>,
+  <code>A.</code> still gives <code>R1, R2</code>. Forwarding and discovery show this order, so we keep it
+  (<code>s5_3_partial_path_order_survives_removal</code>).</li>
 <li><strong><code>{i}</code> matching</strong> (<code>getChildByName</code>, <code>:219</code>): a <code>{…}</code> node matches a
   query token that starts with a digit, <code>[</code>, or <code>*</code>.</li>
+<li><strong>Child order:</strong> for each child in insertion order, try exact match, then instance
+  match, then the brace fallback below. The first hit wins and there is no backtracking. Lookup
+  does not validate the topic, so an empty token (<code>a..b</code>) can take the fallback.
+  Registration walks children the same way: with <code>A.{i}</code> present, <code>A.1</code> lands on
+  <code>{i}</code> without a sibling error.</li>
+<li><strong>Lookup quirk:</strong> the sibling-rule branch also runs during lookup
+  (<code>getChildByName</code>, <code>:219</code>). It fires when the child <em>or</em> the query token
+  starts with <code>{</code>, and returns the child being examined. So any other token under a table
+  matches its <code>{…}</code> child, and a <code>{…}</code> token under a non-table node matches the
+  first child that isn't an exact match. A <code>{…}</code> node never has siblings, because the
+  sibling rule rejects whichever comes second. Children are kept in insertion order
+  (<code>createTreeTopic</code>, <code>:59</code>, appends).</li>
 <li><strong>Table/property sibling rule:</strong> registering <code>{i}</code> next to a property, or the
   reverse → <code>RT_ERROR_PROTOCOL_ERROR = 1003</code>.</li>
+<li><strong>Lookup takes topic bytes</strong> (<code>&amp;[u8]</code>): C compares tokens with
+  <code>strcmp</code> and the <code>{…}</code> test reads only the first byte, so a header topic that
+  isn't UTF-8 still matches (<code>Device.T.1\xff.Name</code> reaches the table's route). Registered
+  names are printable ASCII (5.2).</li>
 <li><strong>Lookup</strong> (<code>GetTopicRoutes</code>, <code>:586</code>): topic ends in <code>.</code> → <code>routeList2</code>;
   ends on a table node → routes of its <code>{i}</code> child; otherwise <code>routeList</code>.</li>
 <li><strong>Removal:</strong> remove a route from all its topics, pruning nodes that become empty
   and their ancestors' <code>routeList2</code>.</li>
+<li><strong>Stale table flag:</strong> whole-route removal frees an empty <code>{i}</code> child without
+  clearing the parent's table flag (<code>:361-400</code>); alias removal clears it
+  (<code>:758</code>). A later bare-table lookup can then take an ordinary child through the
+  fallback. We copy this (<code>s5_3_stale_table_flag_after_route_removal</code>).</li>
+<li><strong>Retained route list:</strong> the duplicate check asks whether a node has a route list, not
+  whether the list has entries (<code>:567</code>). Whole-route removal leaves an emptied list on a
+  node that survives because it has children (<code>:382-396</code>); alias removal destroys it
+  (<code>:738-742</code>). So after routes <code>A</code> and <code>A.B</code> and the removal of the whole
+  <code>A</code> route, an alias <code>A</code> answers 1001. We copy this
+  (<code>s5_3_duplicate_after_whole_route_removal</code>).</li>
 <li><strong>ResolvePartialPath</strong> (<code>:796</code>): for each route in <code>routeList2</code> of the node, the
   <code>fullName</code> of that route's <strong>first</strong> topic.</li>
 </ul>
@@ -446,6 +495,13 @@ limit).</p>
   topic. Usually it reaches the sender's inbox, but it can reach another client or
   nobody. The core does this lookup and returns ordinary <code>Send</code> actions.</li>
 <li>No match and no <code>Request</code> → log at debug and drop.</li>
+<li><strong>Two checks for broker topics.</strong> A tree hit counts as a match, even on the internal
+  <code>_RTROUTED.&gt;</code> route. That route then picks a handler by exact byte comparison of the
+  header topic (<code>rtRouted_OnMessage</code>); with no handler it only logs, and there is no
+  bounce. So <code>{x}.INBOX.SUBSCRIBE</code>, which can reach the internal route through the
+  lookup quirk (5.3), runs nothing and is not bounced. Test this case. It relies on startup
+  order: SUBSCRIBE is registered first, so <code>_RTROUTED</code> is the first root child
+  (<code>rtrouted.c:1966-1978</code>).</li>
 <li>A topic with several routes goes to <strong>all</strong> of them, in tree order.</li>
 </ul>
 <h3 id="55-advisories-rtroutedc1363">5.5 Advisories (<code>rtrouted.c:1363</code>)</h3>
@@ -520,8 +576,10 @@ not by this table.</p>
 <code>BrokerConfig</code>, and the diag commands flip it. For each forward the core emits a
 <code>TrafficLog</code> effect with a snapshot of both inboxes, the topics and the payload
 (C logs before it writes, <code>rtrouted.c:698</code>), and the <strong>binary</strong> writes the file.
-Each forwarded frame appends one line to <code>/tmp/rtrouted_traffic_monitor</code>:
-<code>counter sender_inbox dest_inbox topic reply_topic len [payload]</code>. Printable runs
+Each forwarded frame appends one record (unless dropped, D9) to <code>/tmp/rtrouted_traffic_monitor</code>:
+<code>counter sender_inbox dest_inbox topic reply_topic len [payload]</code>. The two topics
+are written verbatim (up to the first NUL), so a
+newline in either topic splits that record across lines. Printable runs
 are quoted and other bytes written as <code>0x%x</code>. File safety: open with
 <code>O_NOFOLLOW | O_NONBLOCK</code> (so a FIFO can't block the open), mode 0600, regular file,
 owned by euid, <code>nlink == 1</code>. Otherwise refuse.</p>
@@ -561,8 +619,8 @@ owned by euid, <code>nlink == 1</code>. Otherwise refuse.</p>
 </tr>
 <tr>
 <td>D2</td>
-<td>Bad marker or version → reset and continue mid-stream.</td>
-<td>Disconnect the client.</td>
+<td>Bad marker or version → reset and continue mid-stream. A header that fails to decode (bad end marker, topic length of 256 or more) also resets.</td>
+<td>Any header decode failure disconnects the client.</td>
 <td>The stream can't be resynchronized.</td>
 </tr>
 <tr>
@@ -619,10 +677,31 @@ owned by euid, <code>nlink == 1</code>. Otherwise refuse.</p>
 <td>The stale file is removed, but only when connecting to it is refused. A live socket is never removed, and the pid lock (5.11) already rules out two brokers.</td>
 <td>Restart after a crash just works.</td>
 </tr>
+<tr>
+<td>D12</td>
+<td>C does not require the header length to match the topics: it starts the payload at <code>header_length</code>. An untimed build reads the end marker right after <code>reply_topic</code>, so padded headers pass; a timed build reads it after the timestamp block it selects. A build with <code>MSG_ROUNDTRIP_TIME</code> also reads an older form with a 52-byte fixed part: five <code>u32</code> timestamps in seconds (<code>rtMessageHeader.c:115-158</code>).</td>
+<td>The header length must be exactly the two topic lengths plus a fixed part of 32 or 72 bytes. Anything else, including the 52-byte fixed form, disconnects as in D2.</td>
+<td>C at <code>4d7b2fd</code> writes only the 32-byte and 72-byte forms. <code>MSG_ROUNDTRIP_TIME</code> is off by default, though <code>BUILD_FOR_DESKTOP</code> turns it on. We reuse <code>rbus-wire</code>'s codec rather than carry a legacy decoder. If a real client needs it, add the decoder then.</td>
+</tr>
+<tr>
+<td>D13</td>
+<td>A subscribe body parses whatever its bytes (cJSON doesn't check UTF-8). Only the topic prefix before a NUL is then checked by <code>validate_string</code> (<code>rtrouted.c:184</code>, <code>:847</code>).</td>
+<td>A body that isn't valid UTF-8, even in an unrelated field, fails <code>serde_json</code> at the first validation stage (5.2), so the reply is <code>RT_ERROR</code>. If cJSON parses the body, C answers <code>RT_ERROR_INVALID_ARG</code> for bad bytes in the topic prefix and otherwise handles it like any valid body (5.2), which can still fail (<code>A..B</code> → <code>RT_ERROR_INVALID_EXPRESSION</code>). Trailing bytes after the JSON are a separate deferred parser item (section 8). Header topics are unaffected: they stay raw bytes (5.3).</td>
+<td>No real client sends such a body.</td>
+</tr>
+<tr>
+<td>D14</td>
+<td>An announced header longer than the client's current read buffer is rejected at the preamble (<code>rtrouted.c:1719</code>). The buffer starts at 8 KiB, grows for a large message and shrinks back after that message is dispatched (<code>:1798-1808</code>).</td>
+<td>The transport disconnects at the preamble when the announced length exceeds 582 bytes (72 plus two 255-byte topics), checked with <code>Header::peek_len</code> before <code>next_raw_frame</code>.</td>
+<td><code>rbus-wire</code> can never accept a longer header (D12), but would buffer up to 65,535 bytes before refusing it. C accepts padded headers up to its buffer size; we do not (D12).</td>
+</tr>
 </tbody>
 </table>
 <p>Every divergence is documented in the README and covered by a test that asserts
-the Rust behaviour.</p>
+the Rust behaviour. D12 to D14 come from the wire audit
+(<code>tasks/wire-audit/frame-limits.md</code>, C at <code>4d7b2fd</code>). D12 and D14 are framing rules,
+enforced and tested in <code>rbus-broker-net</code> (M3a) next to D2 and D3; D13 is a registration
+rule, tested in <code>rbus-broker-core</code> (M2).</p>
 <hr>
 <h2 id="7-testing-strategy">7. Testing strategy</h2>
 <ol>
@@ -633,23 +712,26 @@ the Rust behaviour.</p>
   disconnect advisory on <code>Closed</code>); the core's side of 5.10 (the flag at startup,
   the diag toggles, one snapshot per forward);</li>
 <li><code>rbus-broker-net</code>: the transport side of 5.1 (accept, ident, <code>TCP_NODELAY</code>,
-  D2/D3), listener binding and retries from 5.11, and effects-channel overflow and
+  D2/D3, D12, D14), listener binding and retries from 5.11, and effects-channel overflow and
   drop reporting (D9);</li>
 <li><code>rbus-broker</code>: the binary's side of 5.10 (line format and file safety), and
   5.11 (pid lock, <code>/tmp/.rbus</code>, CLI, config).</li>
 </ul></li>
 <li><strong>Model-based property tests</strong> (proptest): random sequences of
-   add, alias, remove and lookup on the arena tree, compared against a naive
-   reference model (a list of <code>(pattern, route)</code> pairs with explicit matching
-   rules).</li>
+   add, alias, remove and lookup on the arena tree, compared against a simple
+   reference model with explicit matching rules. A list of <code>(pattern, route)</code> pairs is
+   not enough, because removals leave history behind (5.3). The model also keeps, for each
+   prefix, the ordered set of routes below it, and for each pattern whether a route list
+   still exists.</li>
 <li><strong>Replay conformance:</strong> for each rbus-wire fixture, synthesize a <code>Connected</code>
    before each connection's first frame. The recordings don't capture disconnects, so
    by default no connection closes during a replay. Where a later reply shows that a
    client has gone, a per-fixture sidecar names the point at which to synthesize its
    <code>Closed</code>. <code>discovery.jsonl</code> needs one: connection 1 (the provider) must stay open
    through <code>n=70</code>, and connection 2 must close between <code>n=62</code> and <code>n=65</code>, because
-   the reply at <code>n=66</code> no longer lists its inbox. Feed all <code>to_broker</code> frames into <code>Broker::handle</code> in the
-   recorded global order (<code>n</code>). For each connection, the
+   the reply at <code>n=66</code> no longer lists its inbox. Feed all <code>to_broker</code> frames into <code>Broker::handle</code> (decoded with
+   <code>next_raw_frame</code>) in the recorded global order (<code>n</code>). Encode emitted frames with
+   <code>encode_unchecked</code>, so empty undeliverable bounces can be compared. For each connection, the
    complete sequence of frames the broker emits must equal its recorded
    <code>from_broker</code> sequence byte for byte: the same frames, the same count, the same
    order, with no normalization except one: fixtures recorded from a C broker built
@@ -665,14 +747,17 @@ the Rust behaviour.</p>
    cleanup and advisories are not in the recordings; explicit lifecycle scenarios test
    them.</li>
 <li><strong>Hostile input:</strong> truncated frames, huge lengths, bad JSON, over-long topics,
-   33-token expressions. The broker must not panic and must disconnect where D2 or D3
-   say so.</li>
+   33-token expressions. The broker must not panic and must disconnect where D2, D3 or D12
+   say so (for example the 52-byte fixed form; a 52-byte header with a 32-byte fixed part is
+   valid). In otherwise valid framing, a <code>topic</code> or <code>reply_topic</code> with a NUL or
+   invalid UTF-8 does not disconnect: the forwarded bytes are exactly the prefix before
+   the NUL, and a table instance token holding invalid UTF-8 still routes.</li>
 <li><strong>Transport tests with stub cores</strong> (<code>rbus-broker-net</code>, real sockets; unix in M3a,
    the same cases over TCP in M6): an echo core round-trips frames; frames from one
    connection reach the core in order; <code>Connected</code> precedes every frame and
    <code>Closed</code> follows every decoded frame; a queue-full close reaches the core before
    the next event; a client that stops reading is disconnected while other clients keep
-   flowing (D4); bad and oversized frames disconnect (D2, D3); every connection
+   flowing (D4); bad and oversized frames disconnect (D2, D3, D12); an announced header length of 583 disconnects before the header arrives (D14); every connection
    produces exactly one <code>Connected</code> and one <code>Closed</code>; <code>Listen</code> adds a
    listener at runtime; <code>Stop</code> ends <code>run()</code>.</li>
 <li><strong>Interop (container, Linux):</strong> build C rbus <code>v2.14.0-16</code> in a container, start
@@ -721,7 +806,7 @@ the Rust behaviour.</p>
 <tr>
 <td>M3a</td>
 <td><code>rbus-broker-net</code>, driving the <code>Core</code> interface from M2: unix listener, reader/writer tasks, core task, queue policy, effects channels.</td>
-<td>The unix cases of 7.5 pass with stub cores; no broker logic involved.</td>
+<td>The unix cases of 7.5 pass with stub cores (including the framing rules D2, D3, D12, D14); no broker logic involved. The builder rejects <code>max_payload &gt; usize::MAX - 582</code>, tested through the builder: <code>rbus-wire</code> adds header and payload lengths unchecked, which can panic on 32-bit targets (C refuses an overflowing sum, <code>rtrouted.c:1747</code>).</td>
 </tr>
 <tr>
 <td>M3b</td>
@@ -773,10 +858,12 @@ the Rust behaviour.</p>
 <hr>
 <h2 id="10-open-questions-and-risks">10. Open questions and risks</h2>
 <ol>
-<li><strong>Fixture access.</strong> rbus-testkit and the fixtures live in <code>PrintPractical/rbus-rs</code>
-   (not your account). A git dev-dependency or submodule pinned to <code>bed32d7</code>
-   works, but it ties CI to that repo. The alternative is to record our own fixtures
-   with <code>rbus-record</code> in M5.</li>
+<li><strong>Fixture access.</strong> rbus-testkit and the fixtures come from our fork of rbus-rs
+   (upstream is <code>PrintPractical/rbus-rs</code>), as a git dev-dependency or submodule pinned
+   to the same rev as <code>rbus-wire</code> (3.6). That ties CI to the fork. The alternative is to record our own fixtures
+   with <code>rbus-record</code> in M5. <strong>Open, decide in M2:</strong> <code>rbus-testkit</code> has no API that
+   locates the fixtures, so the replay harness needs a way to find them (a pinned submodule, or
+   locating the dependency's source).</li>
 <li><strong>Reply byte-exactness beyond the fixtures.</strong> For paths with no recording
    (diag never replies; bad-input error replies), we rely on reading cJSON's
    output rules. Differential runs (7.7) cover them.</li>
@@ -791,6 +878,13 @@ the Rust behaviour.</p>
    <ul>
    <li><em>M1:</em> <code>routeList2</code> holds strict descendants only, so a route registered at
      <code>A.B</code> is not found by <code>A.B.</code> (<code>rtRoutingTree.c:582</code>, <code>:657</code>).</li>
+   <li><em>M1:</em> some lookups depend on tree history: the brace fallback under ordinary nodes,
+     the stale table flag, and child order surviving pruning. Empty tokens take the same
+     fallback even in a fresh tree. The property test's generator leaves all of these out, and named unit tests pin each one, including: register
+     <code>X.A.seed</code>, <code>X.B</code> and <code>X.A</code>, remove <code>X.A.seed</code>, then
+     <code>X.{q}</code> still selects <code>X.A</code>.</li>
+   <li><em>M1:</em> <code>validateExpression</code> counts dots; <code>tokenizeExpression</code> enforces the
+     32-token limit.</li>
    <li><em>M2:</em> a SUBSCRIBE that passes field extraction and topic validation takes the removal branch when
      <code>add</code>, read as an integer (so 1.5 reads as 1), differs from 1
      (<code>rtrouted.c:849</code>, <code>:875</code>); <code>_RTROUTED.ADVISORY</code> is exempt from the
@@ -820,8 +914,15 @@ the Rust behaviour.</p>
      fails (<code>rtrouted.c:1031-1035</code>); cJSON accepts a valid prefix followed by
      trailing bytes, so match its parser, not strict JSON; <code>_trace_origin_object</code> key order when the first
      lookup misses (<code>rtrouted.c:1207</code>).</li>
+   <li><em>M2:</em> field lookup follows <code>cJSON_GetObjectItem</code> (first match, ignoring case,
+     duplicates kept) and <code>valueint</code> conversion (<code>rtMessage.c:390</code>).</li>
+   <li><em>M2:</em> 5.7's "every route" means client subscription routes (see the reply rule above).</li>
+   <li><em>M4:</em> traffic-monitor payload quoting: the exact printable range and <code>0x%x</code> spacing
+     (<code>rtrouted.c:653-693</code>).</li>
    <li><em>M4:</em> D6: <code>-r</code> adds a <code>&gt;</code> route that <code>_registered_components</code> lists
      (<code>rtrouted.c:2031</code>, <code>:997</code>).</li>
    </ul></li>
+<li><strong>Raw topic bytes: resolved.</strong> We add raw-topic types to <code>rbus-wire</code>
+   on an rbus-rs branch, so header topics are forwarded as C forwards them (3.6, 5.3).</li>
 </ol>
 </main></div></body></html>
