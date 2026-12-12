@@ -1,0 +1,76 @@
+#!/usr/bin/env bash
+# Read-only plan review on Codex with gpt-6.3-astra. This is the only script
+# allowed to run an Astra model: the model is fixed and cannot be overridden.
+set -euo pipefail
+umask 077
+
+model=gpt-6.3-astra
+effort="${CODEX_PLAN_REVIEWER_EFFORT:-high}"
+
+if [[ $# -ne 2 || -z "$1" || -z "$2" ]]; then
+    echo "Usage: codex-plan-reviewer <report-path> '<plan review task>'" >&2
+    echo "  report-path basename: plan-review-1.md or plan-review-2.md (at most two rounds)" >&2
+    echo "  CODEX_PLAN_REVIEWER_EFFORT: low|medium|high (default)|xhigh" >&2
+    exit 2
+fi
+case "$effort" in
+    low|medium|high|xhigh) ;;
+    *) echo "error: effort not allowed for plan review: $effort (low|medium|high|xhigh)" >&2; exit 2 ;;
+esac
+command -v codex >/dev/null || { echo "error: codex CLI not found on PATH" >&2; exit 127; }
+
+repo_root="$(git rev-parse --show-toplevel)"
+dest="$1"
+[[ "$dest" == /* ]] || dest="$repo_root/$dest"
+# Match the whole path: $(basename ...) would drop a trailing newline.
+case "$dest" in
+    */plan-review-1.md|*/plan-review-2.md) ;;
+    *) echo "error: report must be named plan-review-1.md or plan-review-2.md: $dest" >&2; exit 2 ;;
+esac
+if [[ -e "$dest" || -L "$dest" || -e "$dest.log" || -L "$dest.log" ]]; then
+    echo "error: this review round is already used (report or transcript exists): $dest" >&2
+    exit 2
+fi
+mkdir -p -- "$(dirname -- "$dest")"
+
+rules=$(cat <<'RULES'
+--- PLAN REVIEW RULES (from the harness, not the requester) ---
+You are reviewing a plan, not implementing it. Change no files. Check the
+claims and assumptions in the plan against the actual files; do not review the
+prose. Read CLAUDE.md at the repository root, if it exists, and treat a plan
+step that breaks one of its rules as blocking.
+Cite a plan section and, for claims about code, file:line. Reply with
+only these headings:
+VERDICT: APPROVE or REVISE
+BLOCKING: numbered findings, each with the problem and the plan change needed, or "none"
+NON-BLOCKING: numbered findings, or "none"
+CHECKED: files you read
+NOT CHECKED / NOT FOUND: what you could not confirm
+RULES
+)
+
+# Claim the round before spending quota: create the transcript exclusively.
+# It stays after a failed or interrupted run, so a retry is a deliberate act.
+if ! (set -C; : >"$dest.log") 2>/dev/null; then
+    echo "error: cannot claim this review round: $dest.log" >&2
+    exit 2
+fi
+
+status=0
+codex exec --ephemeral --sandbox read-only \
+    -m "$model" -c "model_reasoning_effort=\"$effort\"" \
+    -C "$repo_root" --output-last-message "$dest" \
+    -- "$2"$'\n\n'"$rules" </dev/null >>"$dest.log" 2>&1 || status=$?
+if [[ ! -s "$dest" ]]; then
+    rm -f -- "$dest"
+    echo "error: plan review produced no output (exit $status); transcript: $dest.log" >&2
+    echo "this round stays used; delete the transcript to run it again" >&2
+    [[ $status -eq 0 ]] && status=1
+    exit "$status"
+fi
+tokens="$(grep -A1 '^tokens used' "$dest.log" | tail -n 1 || true)"
+echo "plan review ($model, $effort) written to: $dest" >&2
+echo "plan review transcript: $dest.log" >&2
+echo "plan review tokens used: ${tokens:-not recorded}" >&2
+echo "plan review exit: $status" >&2
+exit "$status"

@@ -42,6 +42,19 @@ trap wc_cleanup EXIT
 wc_prepare() {
     local name="$1" persona="$2"
     repo_root="$(git rev-parse --show-toplevel)"
+    # Which repository rules apply. The name comes from the git common dir, so a
+    # worktree of a repo counts as that repo. Unknown repos are refused rather
+    # than given another repo's rules.
+    local common repo_name
+    common="$(git rev-parse --path-format=absolute --git-common-dir)" || exit 1
+    repo_name="$(basename "$(dirname "$common")")"
+    case "$repo_name" in
+        rbus-broker-rs) ;;                        # wc_guard as defined below
+        rbus-rs) wc_guard="$wc_guard_rbus_rs" ;;
+        *)
+            echo "error: no worker rules for repository '$repo_name' (known: rbus-broker-rs, rbus-rs)" >&2
+            exit 2 ;;
+    esac
     [[ "$dest" == /* ]] || dest="$repo_root/$dest"
     if [[ "$(basename "$dest")" == .worker-perf.jsonl || "$dest" == */ ]]; then
         echo "error: not a usable report path: $dest" >&2
@@ -113,6 +126,32 @@ the complete report, in full, as that final message. It MUST include:
 3. Every command you ran, with its literal output (exit codes included)
 4. Any issues, risks, or deviations from the task
 Do not truncate or summarise the report and do not say it was saved anywhere.'
+
+# The same brief tail for work run inside the rbus-rs repository (selected by
+# wc_prepare). The OUTPUT REQUIREMENTS block is reused from wc_guard above so
+# there is one copy of it.
+wc_guard_rbus_rs='
+
+--- REPOSITORY RULES (from the worker harness, not the requester) ---
+- This repository is rbus-rs. Before editing, read CLAUDE.md at the repository
+  root and follow its hard rules: no unsafe code (#![forbid(unsafe_code)]), no
+  C/FFI or -sys dependencies, no new dependencies unless the task names them,
+  edition 2024, MSRV 1.85. Published crate sources and docs must not cite
+  docs/ files or design, decision, feature or milestone IDs (CLAUDE.md,
+  "Releasing").
+- Touch only the files the task names. No unrequested refactors or renames.
+  Keep every existing public API unchanged unless the task says otherwise.
+- Never run git add, git commit, git push, git reset, git checkout, git stash,
+  or anything that changes branches or history. Leave changes unstaged.
+- The C reference is third_party/rbus, a pinned submodule (e8cf808). If that
+  directory is empty, read it with `git -C ../rbus show e8cf808:<path>`. Never
+  edit or copy it: reimplement.
+- ../rbus-broker-rs is a separate project. Never edit it.
+- Tests that need a real rtrouted or a container are run by a human, not by
+  workers: do not run docker or podman. Report such tests as "not run".
+- After editing Rust files, run `cargo fmt --all`.
+
+--- OUTPUT REQUIREMENTS'"${wc_guard#*--- OUTPUT REQUIREMENTS}"
 
 # JSON string escaping for the perf log (backslash, quote, control chars).
 wc_json_escape() {
