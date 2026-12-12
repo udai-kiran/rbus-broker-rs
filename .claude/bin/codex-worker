@@ -5,9 +5,9 @@ source "$(dirname "$(readlink -f "$0")")/worker-common.sh"
 
 tiers='Environment:
   CODEX_WORKER_TIER     primary (default) | fast | escalate
-                          primary   gpt-6.2-sol   medium  feature work, multi-file edits
+                          primary   gpt-6.1-terra medium  feature work, multi-file edits
                           fast      gpt-6-luna    low     tests, mechanical edits, boilerplate
-                          escalate  gpt-6.2-sol   high    stuck in a failing-test loop (no Astra: quota)
+                          escalate  gpt-6.2-sol   high    stuck in a failing-test loop
   CODEX_WORKER_MODEL    override the tier model (Astra models are refused)
   CODEX_WORKER_EFFORT   override the tier effort (low|medium|high|xhigh|max)
   CODEX_WORKER_SANDBOX  workspace-write (default) | bypass'
@@ -17,7 +17,7 @@ command -v codex >/dev/null || { echo "error: codex CLI not found on PATH" >&2; 
 
 dest="$1"; prompt="$2"
 case "${CODEX_WORKER_TIER:-primary}" in
-    primary)  model=gpt-6.2-sol;   effort=medium ;;
+    primary)  model=gpt-6.1-terra; effort=medium ;;
     fast)     model=gpt-6-luna;    effort=low ;;
     escalate) model=gpt-6.2-sol;   effort=high ;;
     *) echo "error: unknown CODEX_WORKER_TIER: $CODEX_WORKER_TIER" >&2; exit 2 ;;
