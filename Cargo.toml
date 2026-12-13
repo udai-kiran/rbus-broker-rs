@@ -11,10 +11,12 @@ repository = "https://github.com/udai-kiran/rbus-broker-rs"
 publish = false
 
 [workspace.dependencies]
-rbus-wire = "0.0.2"
+# Our rbus-rs fork, for the raw-topic frame types (not in the crates.io 0.0.2 release).
+# Return to a crates.io version once an upstream release has them.
+rbus-wire = { git = "https://github.com/udai-kiran/rbus-rs", rev = "5af7d97007650659e9ef8025b0dbe04d6cf41ecd" }
 
 # Co-development with a local rbus-rs checkout. Uncomment locally; never commit uncommented.
-# [patch.crates-io]
+# [patch."https://github.com/udai-kiran/rbus-rs"]
 # rbus-wire = { path = "../rbus-rs/crates/rbus-wire" }
 
 [workspace.lints.rust]
