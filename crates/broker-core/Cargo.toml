@@ -10,6 +10,7 @@ description = "Sans-I/O routing core of rbus-broker-rs, a Rust port of rtrouted.
 
 [dev-dependencies]
 rbus-wire = { workspace = true }
+proptest = { version = "1", default-features = false, features = ["std"] }
 
 [lints]
 workspace = true

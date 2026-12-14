@@ -38,14 +38,19 @@ jobs:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
         with:
-          components: rustfmt, clippy
+          components: rustfmt, clippy, llvm-tools-preview
       - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-llvm-cov
       - name: fmt
         run: cargo fmt --all --check
       - name: clippy
         run: cargo clippy --workspace --all-targets --all-features -- -D warnings
       - name: test
         run: cargo test --workspace --all-features
+      - name: coverage (broker-core)
+        run: cargo llvm-cov -p rbus-broker-core --all-features --fail-under-lines 90
       - name: doc
         run: cargo doc --workspace --no-deps --all-features
         env:

@@ -1,8 +1,11 @@
 //! Sans-I/O routing core of rbus-broker-rs, a Rust port of rtrouted.
-//! The routing tree, state and handler table arrive in milestones M1/M2.
+//! The routing tree is implemented (M1); state and handlers arrive in M2.
 //! See `docs/PLAN.html`, section 3.
 
 #![forbid(unsafe_code)]
+
+pub mod limits;
+pub mod tree;
 
 #[cfg(test)]
 mod tests {
