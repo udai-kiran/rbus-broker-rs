@@ -164,6 +164,7 @@ version = "0.0.0"
 dependencies = [
  "bytes",
  "proptest",
+ "rbus-transport-api",
  "rbus-wire",
  "serde_json",
 ]
@@ -171,6 +172,14 @@ dependencies = [
 [[package]]
 name = "rbus-broker-net"
 version = "0.0.0"
+
+[[package]]
+name = "rbus-transport-api"
+version = "0.0.0"
+dependencies = [
+ "bytes",
+ "rbus-wire",
+]
 
 [[package]]
 name = "rbus-wire"

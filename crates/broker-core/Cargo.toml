@@ -9,6 +9,7 @@ publish.workspace = true
 description = "Sans-I/O routing core of rbus-broker-rs, a Rust port of rtrouted."
 
 [dependencies]
+rbus-transport-api = { workspace = true }
 bytes = "1"
 rbus-wire = { workspace = true }
 

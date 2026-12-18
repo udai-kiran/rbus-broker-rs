@@ -1,6 +1,6 @@
 //! The broker: [`Core`] over [`State`] (plan 3.3).
 
-use crate::api::{Action, BrokerConfig, CloseReason, Core, Event, EventKind, Level};
+use crate::api::{Action, BrokerConfig, CloseReason, Core, Effect, Event, EventKind, Level};
 use crate::ctx::{Ctx, Logger};
 use crate::dispatch::dispatch;
 use crate::outbound::{ADVISE_DISCONNECT, send_advisory};
@@ -28,6 +28,8 @@ impl Broker {
 }
 
 impl Core for Broker {
+    type Effect = Effect;
+
     fn handle(&mut self, event: Event) -> Vec<Action> {
         let mut out = Vec::new();
         let mut ctx = Ctx {
@@ -321,7 +323,7 @@ mod tests {
     }
     #[test]
     fn broker_is_core_object() {
-        let mut core: Box<dyn Core> = Box::new(Broker::new(cfg(false)));
+        let mut core: Box<dyn Core<Effect = Effect>> = Box::new(Broker::new(cfg(false)));
         let out = core.handle(Event {
             now: Timestamp(0),
             kind: EventKind::Connected {
