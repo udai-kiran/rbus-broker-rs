@@ -45,7 +45,31 @@ impl fmt::Display for TreeError {
 
 impl std::error::Error for TreeError {}
 
+/// Which list of a node a [`ListRef`] names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ListKind {
+    Routes,
+    Below,
+}
+
+/// A handle to one route list selected by a lookup. It resolves only while that
+/// exact list still exists: not after its node was pruned (even if the slot was
+/// reused) and not after an emptied route list was destroyed and recreated.
+///
+/// A handle is only meaningful for the tree that issued it. Passing it to another
+/// `RoutingTree` is a logic error: node ids are assigned per tree, so it may resolve
+/// to an unrelated list there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ListRef {
+    slot: usize,
+    node_id: u64,
+    kind: ListKind,
+    list_id: u64,
+}
+
 struct Node<R> {
+    id: u64,
+    routes_id: u64,
     parent: Option<usize>,
     name: Vec<u8>,
     full_name: Vec<u8>,
@@ -57,6 +81,7 @@ struct Node<R> {
 
 /// An ordered routing tree mapping topic expressions to routes.
 pub struct RoutingTree<R: Copy + Ord> {
+    next_id: u64,
     nodes: Vec<Option<Node<R>>>,
     free: Vec<usize>,
     records: BTreeMap<R, Vec<usize>>,
@@ -72,7 +97,10 @@ impl<R: Copy + Ord> RoutingTree<R> {
     /// Creates an empty routing tree.
     pub fn new() -> Self {
         Self {
+            next_id: 1,
             nodes: vec![Some(Node {
+                id: 0,
+                routes_id: 0,
                 parent: None,
                 name: Vec::new(),
                 full_name: Vec::new(),
@@ -121,6 +149,8 @@ impl<R: Copy + Ord> RoutingTree<R> {
             parent_node.is_table = true;
         }
         let node = Node {
+            id: self.next_id,
+            routes_id: 0,
             parent: Some(parent),
             name: name.to_vec(),
             full_name,
@@ -129,6 +159,7 @@ impl<R: Copy + Ord> RoutingTree<R> {
             below: None,
             is_table: false,
         };
+        self.next_id += 1;
         let index = if let Some(index) = self.free.pop() {
             self.nodes[index] = Some(node);
             index
@@ -180,6 +211,10 @@ impl<R: Copy + Ord> RoutingTree<R> {
         if err_on_dup && !created && node.routes.is_some() && expr != b"_RTROUTED.ADVISORY" {
             return Err(TreeError::DuplicateEntry);
         }
+        if node.routes.is_none() {
+            node.routes_id = self.next_id;
+            self.next_id += 1;
+        }
         node.routes.get_or_insert_with(Vec::new).push(route);
         // rbus src/rtmessage/rtRoutingTree.c:304
         let record = self.records.get_mut(&route).expect("recorded route");
@@ -212,18 +247,49 @@ impl<R: Copy + Ord> RoutingTree<R> {
     }
 
     /// Finds the ordered routes for a topic or partial path.
-    // rbus src/rtmessage/rtRoutingTree.c:586
     pub fn lookup(&self, topic: &[u8]) -> Option<&[R]> {
+        self.list(self.lookup_list(topic)?)
+    }
+
+    /// Finds a handle to the route list selected for a topic or partial path.
+    // rbus src/rtmessage/rtRoutingTree.c:586
+    pub fn lookup_list(&self, topic: &[u8]) -> Option<ListRef> {
         let topic = expr::c_str(topic);
-        let index = self.walk(topic)?;
-        let node = self.nodes.get(index)?.as_ref()?;
-        if topic.last() == Some(&b'.') {
-            node.below.as_deref()
-        } else if node.is_table {
-            let child = self.child(index, b"{i}")?.0;
-            self.nodes.get(child)?.as_ref()?.routes.as_deref()
+        let mut slot = self.walk(topic)?;
+        let node = self.nodes.get(slot)?.as_ref()?;
+        let kind = if topic.last() == Some(&b'.') {
+            node.below.as_ref()?;
+            ListKind::Below
         } else {
-            node.routes.as_deref()
+            if node.is_table {
+                slot = self.child(slot, b"{i}")?.0;
+            }
+            self.nodes.get(slot)?.as_ref()?.routes.as_ref()?;
+            ListKind::Routes
+        };
+        let node = self.nodes.get(slot)?.as_ref()?;
+        Some(ListRef {
+            slot,
+            node_id: node.id,
+            kind,
+            list_id: if kind == ListKind::Routes {
+                node.routes_id
+            } else {
+                0
+            },
+        })
+    }
+
+    /// Resolves a handle while the same route list still exists.
+    pub fn list(&self, list: ListRef) -> Option<&[R]> {
+        let node = self.nodes.get(list.slot)?.as_ref()?;
+        if node.id != list.node_id {
+            return None;
+        }
+        match list.kind {
+            ListKind::Below => node.below.as_deref(),
+            ListKind::Routes if node.routes_id == list.list_id => node.routes.as_deref(),
+            ListKind::Routes => None,
         }
     }
 

@@ -162,8 +162,10 @@ version = "0.0.0"
 name = "rbus-broker-core"
 version = "0.0.0"
 dependencies = [
+ "bytes",
  "proptest",
  "rbus-wire",
+ "serde_json",
 ]
 
 [[package]]
