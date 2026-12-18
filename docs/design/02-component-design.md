@@ -2,7 +2,7 @@
 
 Status: **draft 3** for review. Two external review rounds were run; the changes made after the
 second round have not been reviewed again. Part 2 of the design-first work. Inputs: part 1
-(`01-use-cases.md`, in PR #8). Not yet written: part 3 (the wire and behaviour contract, with the
+(`01-use-cases.md`, in PR #8). Part 3 is now `03-contract.md` (the wire and behaviour contract, with the
 keep-or-fix ledger for every C quirk) and part 4 (the Rust crate design that follows from 2 and 3).
 
 Audience: agents and engineers working on the Rust port. A rendered copy for people is
@@ -220,7 +220,7 @@ C. **Client** = belongs to the client library, not the broker. **Out** = outside
 | Gap | Disposition | Policy |
 | --- | --- | --- |
 | G1 element routes lost on restart | **Fix** (DD-1) | Section 5. |
-| G2 crashed-subscriber cleanup not wired | **Client** | The broker already sends the disconnect advisory, and `rbus-rs` already acts on it (rbus-rs crates/rbus/src/provider/engine/subs.rs:553-564). A C client cannot be changed here. |
+| G2 crashed-subscriber cleanup not wired | **Client** | The broker already sends the disconnect advisory, and the new client library acts on it (`05-client-lld.md` 5.5). The earlier `rbus-rs` client did too (rbus-rs crates/rbus/src/provider/engine/subs.rs:553-564). A C client cannot be changed here. |
 | G3 no ownership check | **Fix, narrowly** (DD-2) | Section 6. |
 | G4 no write queue | **Fix** | T2, T3. |
 | G5 no signal handling | **Fix** | T7, P4. |

@@ -102,7 +102,7 @@ strong.gap { color:var(--gap); }
 <h1 id="rbus-broker-component-design">rbus broker: component design</h1>
 <p>Status: <strong>draft 3</strong> for review. Two external review rounds were run; the changes made after the
 second round have not been reviewed again. Part 2 of the design-first work. Inputs: part 1
-(<code>01-use-cases.md</code>, in PR #8). Not yet written: part 3 (the wire and behaviour contract, with the
+(<code>01-use-cases.md</code>, in PR #8). Part 3 is now <code>03-contract.md</code> (the wire and behaviour contract, with the
 keep-or-fix ledger for every C quirk) and part 4 (the Rust crate design that follows from 2 and 3).</p>
 <p>Audience: agents and engineers working on the Rust port. A rendered copy for people is
 <code>02-component-design.html</code>, generated from this file by <code>build_html.py</code>. Edit only this file.</p>
@@ -415,7 +415,7 @@ C. <strong>Client</strong> = belongs to the client library, not the broker. <str
 <tr>
 <td>G2 crashed-subscriber cleanup not wired</td>
 <td><strong>Client</strong></td>
-<td>The broker already sends the disconnect advisory, and <code>rbus-rs</code> already acts on it (rbus-rs crates/rbus/src/provider/engine/subs.rs:553-564). A C client cannot be changed here.</td>
+<td>The broker already sends the disconnect advisory, and the new client library acts on it (<code>05-client-lld.md</code> 5.5). The earlier <code>rbus-rs</code> client did too (rbus-rs crates/rbus/src/provider/engine/subs.rs:553-564). A C client cannot be changed here.</td>
 </tr>
 <tr>
 <td>G3 no ownership check</td>
