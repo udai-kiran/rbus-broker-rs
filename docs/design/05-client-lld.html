@@ -1,0 +1,707 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>rbus client library: low-level design (Rust)</title>
+<style>
+:root {
+  --bg:#fbfaf7; --fg:#1f2328; --muted:#5b6470; --line:#dcd8cf; --card:#fff;
+  --accent:#9a3412; --accent-soft:#fdf0e6; --gap:#b42318; --gap-soft:#fdecea; --ok:#146c43; --ok-soft:#e6f4ec;
+  --code:#f3f1ec;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg:#17181a; --fg:#e6e3dc; --muted:#a09b90; --line:#33322e; --card:#1e1f21;
+    --accent:#f0a36b; --accent-soft:#2b2119; --gap:#f1998f; --gap-soft:#2c1a18; --ok:#7bd1a3; --ok-soft:#14261d; --code:#26272a; }
+}
+* { box-sizing:border-box; }
+body { margin:0; background:var(--bg); color:var(--fg);
+  font:16px/1.6 -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif; }
+.wrap { display:grid; grid-template-columns:290px minmax(0,1fr); gap:40px; max-width:1320px; margin:0 auto; padding:28px 24px 80px; }
+nav { position:sticky; top:16px; align-self:start; max-height:calc(100vh - 32px); overflow:auto;
+  border-right:1px solid var(--line); padding-right:16px; font-size:13.5px; }
+nav strong { display:block; margin-bottom:8px; color:var(--muted); text-transform:uppercase; letter-spacing:.06em; font-size:11.5px; }
+nav ul { list-style:none; margin:0; padding-left:0; }
+nav ul ul { padding-left:12px; border-left:1px solid var(--line); margin:2px 0 6px 4px; }
+nav li { margin:1px 0; }
+nav a { color:var(--fg); text-decoration:none; display:block; padding:1px 4px; border-radius:4px; }
+nav a:hover { background:var(--accent-soft); color:var(--accent); }
+main { min-width:0; }
+h1 { font-size:2rem; line-height:1.2; margin:.2em 0 .4em; }
+h2 { font-size:1.45rem; margin:2.2em 0 .6em; padding-bottom:.25em; border-bottom:2px solid var(--line); }
+h3 { font-size:1.12rem; margin:2em 0 .5em; padding:.45em .7em; background:var(--card);
+  border:1px solid var(--line); border-left:4px solid var(--accent); border-radius:6px; scroll-margin-top:12px; }
+h4 { font-size:1rem; margin:1.4em 0 .3em; color:var(--muted); }
+p, li { max-width:78ch; }
+a { color:var(--accent); }
+a.uc { text-decoration:none; font-weight:600; font-variant-numeric:tabular-nums; border-bottom:1px dotted var(--accent); }
+code { background:var(--code); padding:.08em .35em; border-radius:4px; font:0.9em ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+pre { background:var(--code); padding:12px 14px; border-radius:8px; overflow:auto; border:1px solid var(--line); }
+pre code { background:none; padding:0; }
+table { border-collapse:collapse; width:100%; margin:1em 0; font-size:14.5px; background:var(--card);
+  border:1px solid var(--line); border-radius:8px; display:block; overflow-x:auto; }
+th, td { border:1px solid var(--line); padding:6px 10px; text-align:left; vertical-align:top; }
+th { background:var(--accent-soft); font-weight:650; white-space:nowrap; }
+td code { white-space:nowrap; }
+ul, ol { padding-left:1.4em; }
+li > ul, li > ol { margin:.25em 0; }
+strong.gap { color:var(--gap); }
+.chk { font-size:.7rem; font-weight:700; letter-spacing:.04em; text-transform:uppercase; color:var(--ok);
+  background:var(--ok-soft); padding:2px 7px; border-radius:99px; vertical-align:middle; margin-left:6px; white-space:nowrap; }
+.banner { background:var(--accent-soft); border:1px solid var(--line); border-left:4px solid var(--accent);
+  padding:10px 14px; border-radius:6px; margin:0 0 1.2em; font-size:14.5px; }
+@media (max-width:900px) { .wrap { grid-template-columns:1fr; } nav { position:static; max-height:none; border-right:0;
+  border-bottom:1px solid var(--line); padding-bottom:12px; } }
+@media print { nav { display:none; } .wrap { display:block; } h3 { break-after:avoid; } body { background:#fff; color:#000; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+<nav><strong>Contents</strong><div class="toc">
+<ul>
+<li><a href="#1-scope">1. Scope</a></li>
+<li><a href="#2-crates">2. Crates</a></li>
+<li><a href="#3-rbus-link">3. rbus-link</a><ul>
+<li><a href="#31-public-api">3.1 Public API</a></li>
+<li><a href="#32-connection-task">3.2 Connection task</a></li>
+<li><a href="#33-reconnect-and-replay-uc-08-g1">3.3 Reconnect and replay (UC-08, G1)</a></li>
+</ul>
+</li>
+<li><a href="#4-rbus-model">4. rbus-model</a><ul>
+<li><a href="#41-element-tree-and-tables-uc-05-uc-17-to-uc-19">4.1 Element tree and tables (UC-05, UC-17 to UC-19)</a></li>
+<li><a href="#42-provider-dispatch">4.2 Provider dispatch</a></li>
+<li><a href="#43-subscriptions-uc-20-to-uc-29">4.3 Subscriptions (UC-20 to UC-29)</a></li>
+</ul>
+</li>
+<li><a href="#5-rbus-client">5. rbus-client</a><ul>
+<li><a href="#51-public-api">5.1 Public API</a></li>
+<li><a href="#52-components-and-the-link">5.2 Components and the link</a></li>
+<li><a href="#53-consumer-behaviour">5.3 Consumer behaviour</a></li>
+<li><a href="#54-provider-behaviour">5.4 Provider behaviour</a></li>
+<li><a href="#55-removing-dead-subscribers">5.5 Removing dead subscribers</a></li>
+</ul>
+</li>
+<li><a href="#6-raw-topic-use-uc-40-to-uc-42">6. Raw-topic use (UC-40 to UC-42)</a></li>
+<li><a href="#7-files-and-configuration">7. Files and configuration</a></li>
+<li><a href="#8-traceability">8. Traceability</a></li>
+<li><a href="#9-testing">9. Testing</a></li>
+<li><a href="#10-build-order">10. Build order</a></li>
+<li><a href="#11-differences-from-c-and-open-items">11. Differences from C, and open items</a></li>
+</ul>
+</div>
+</nav>
+<main>
+<div class="banner">Generated from <code>05-client-lld.md</code> by <code>build_html.py</code>. Edit the Markdown, not this page.</div>
+<h1 id="rbus-client-library-low-level-design-rust">rbus client library: low-level design (Rust)</h1>
+<p>Status: <strong>draft 3</strong>. Two external review rounds were run, which is the limit; the changes made for
+the second round have not been reviewed. Part 4 of the design-first work, client half. The broker half is <code>04-broker-lld.md</code>.</p>
+<p>This is a <strong>fresh design from the use cases</strong> (<code>01-use-cases.md</code>), by the project owner's choice. It
+does not start from the existing <code>rbus-rs</code> client and was not checked against it. The owner has
+agreed that <code>rbus-rs</code> can be removed. <code>rbus-wire</code> has moved out of it (section 10); the broker plan
+still uses its test helpers and interop suite.</p>
+<p><strong>Rule from the owner: when in doubt, keep the C behaviour.</strong> It applies to every choice not already
+decided in parts 1 and 2. Section 11 lists where this design knowingly differs from C.</p>
+<p><strong>Part 3, the wire and behaviour contract, is <code>03-contract.md</code>.</strong> Choices marked <strong>[P3]</strong> here are
+settled in its section 12; where the two differ, part 3 wins. <strong>[Open]</strong> marks a choice for the project
+owner.</p>
+<p>Audience: agents and engineers. <code>05-client-lld.html</code> is generated from this file; edit only this file.</p>
+<h2 id="1-scope">1. Scope</h2>
+<p>In: connection, registration, get, set, sessions (client calls), methods, tables, events and
+subscriptions, discovery, raw-topic messaging, TCP. That is UC-04 to UC-33, UC-38 and UC-40 to UC-42.</p>
+<p>Out: the broker (UC-01 to UC-03, UC-34 to UC-36), the session manager service, a command-line tool
+(UC-37, later), encryption (UC-39), and source compatibility with the C API.</p>
+<p>Must interoperate with unchanged C providers, C consumers, <code>rtrouted</code> and <code>rtrouted-rs</code>.</p>
+<h2 id="2-crates">2. Crates</h2>
+<pre><code class="language-text">rbus-client   async public API: Bus, consumer, provider, events, discovery       tokio
+   |  \
+   |   rbus-model   element tree, tables, provider dispatch, subscriptions       no I/O, no clock
+   |
+rbus-link     sockets, connection task, routes, request/reply, reconnect         tokio
+   |
+rbus-wire     frames, control messages, bodies, values, events, filters, status  no I/O (existing)
+</code></pre>
+<ul>
+<li><code>rbus-wire</code> is reused. It is a codec, not client behaviour, and the broker already depends on it.
+  It is <code>crates/rbus-wire</code>, taken from <code>rbus-rs</code>.</li>
+<li><code>rbus-model</code> follows the broker's shape: inputs in, outputs out, time passed in.</li>
+<li><code>rbus-link</code> is public: it is what raw-topic programs use (UC-40 to UC-42).</li>
+<li>Crate names are working names; <code>rbus</code> is taken by the published crate <strong>[Open]</strong>. So is where the
+  workspace lives; proposed: one workspace with the broker and <code>rbus-wire</code> <strong>[Open]</strong>.</li>
+<li>Rules as for the broker: <code>#![forbid(unsafe_code)]</code>, pure-Rust dependencies, Linux first.</li>
+</ul>
+<h2 id="3-rbus-link">3. <code>rbus-link</code></h2>
+<h3 id="31-public-api">3.1 Public API</h3>
+<p>Topics are bytes at this layer: a header topic need not be UTF-8 and can still match a table route.</p>
+<pre><code class="language-rust">pub struct LinkConfig {
+    pub address: Address,             // unix path or tcp host:port
+    pub connect_attempts: u32,        // 3, 1 s apart
+    pub reconnect_interval: Duration, // 5 s, forever
+    pub limits: rbus_wire::Limits,
+    pub listener_queue: usize,        // frames per listener
+    pub write_queue: usize,           // frames waiting for the writer task
+}
+
+pub struct Link { /* cheap to clone */ }
+impl Link {
+    pub async fn connect(config: LinkConfig) -&gt; Result&lt;Link, LinkError&gt;;
+    pub fn inbox(&amp;self) -&gt; &amp;str;
+    /// Frames to the inbox that are not replies (events arrive this way). One receiver.
+    pub fn inbox_frames(&amp;self) -&gt; Listener;
+    /// Register an expression as a new route with its own queue.
+    pub async fn listen(&amp;self, expression: &amp;str) -&gt; Result&lt;Listener, LinkError&gt;;
+    /// The same, but delivering into the link's one dispatch queue (5.4).
+    pub async fn listen_dispatch(&amp;self, expression: &amp;str) -&gt; Result&lt;RouteHandle, LinkError&gt;;
+    pub fn dispatched(&amp;self) -&gt; Listener; // one receiver: the provider dispatcher
+    pub async fn add_alias(&amp;self, route: &amp;RouteHandle, name: &amp;str) -&gt; Result&lt;(), LinkError&gt;;
+    pub async fn remove_alias(&amp;self, route: &amp;RouteHandle, name: &amp;str) -&gt; Result&lt;(), LinkError&gt;;
+    // `Listener::route()` gives the handle of a listener's own route.
+    pub async fn send(&amp;self, topic: impl AsRef&lt;[u8]&gt;, payload: Bytes, opts: SendOptions)
+        -&gt; Result&lt;(), LinkError&gt;;
+    pub async fn request(&amp;self, topic: impl AsRef&lt;[u8]&gt;, payload: Bytes, opts: SendOptions,
+        timeout: Duration) -&gt; Result&lt;Reply, LinkError&gt;;
+    pub fn status(&amp;self) -&gt; watch::Receiver&lt;LinkStatus&gt;;
+    /// Inboxes named by disconnect advisories. Each caller gets its own set, so every provider on
+    /// the link sees every notice and a slow reader loses none.
+    pub async fn peers_gone(&amp;self) -&gt; Result&lt;PeerGone, LinkError&gt;;
+    pub async fn close(self) -&gt; Result&lt;(), LinkError&gt;;
+}
+
+pub struct SendOptions {
+    pub reply_topic: Option&lt;Bytes&gt;, // one-way frames such as events name their sender here
+    pub raw_binary: bool,
+}
+
+pub struct Incoming {
+    pub route: u32,                   // from `control_data`
+    pub topic: Bytes,
+    pub reply_topic: Bytes,
+    pub payload: Bytes,
+    pub raw_binary: bool,
+    pub responder: Option&lt;Responder&gt;, // present when the frame is a request
+}
+
+pub struct LinkStatus {
+    pub state: LinkState,            // Up, Reconnecting, Closed
+    pub generation: u64,             // counts connections
+    pub lost: Arc&lt;[LostName]&gt;,       // names not registered now, with the broker's code
+}
+
+pub enum LinkError {
+    Unreachable, Undeliverable, Timeout, Closed,
+    Rejected(i32), Protocol(/* rbus_wire::Error */), Invalid,
+}
+</code></pre>
+<p><code>lost</code> is state, not an event: a reader that sees only the latest value still sees every lost name.</p>
+<h3 id="32-connection-task">3.2 Connection task</h3>
+<p>One task owns the link state. It never waits on any single operation: one <code>select!</code> loop covers the
+reader, the command channel, the deadline timer and the space in the write queue. A separate writer
+task drains a bounded queue. Registrations and replay are state machines inside the loop.</p>
+<pre><code class="language-rust">struct Connection {
+    inbox: String,
+    routes: BTreeMap&lt;u32, Route&gt;,           // route id -&gt; expression, aliases, delivery queue
+    dropped_aliases: Vec&lt;(u32, String)&gt;,    // removed while disconnected
+    pending: HashMap&lt;u32, Pending&gt;,         // sequence -&gt; reply sender, deadline, what to undo
+    next_seq: u32,                          // from 1, wrapping, skips numbers still pending
+    next_route: u32,                        // from 10000, never reused
+}
+</code></pre>
+<p>Rules:</p>
+<ul>
+<li><strong>Inbox</strong> (UC-04): <code>rbus.&lt;prog&gt;.INBOX.&lt;pid&gt;</code>, route id 1, registered first. <code>&lt;prog&gt;</code> is made safe:
+  printable ASCII, no <code>.</code>, braces or spaces, short enough for the whole name to be under 128 bytes.
+  The <strong>last token must stay the pid</strong>: a C provider reads it from there
+  (rbus src/rbus/rbus_subscriptions.c:398-412). A second <code>Link</code> in one process uses
+  <code>rbus.&lt;prog&gt;-&lt;n&gt;.INBOX.&lt;pid&gt;</code>, because two connections with one inbox would receive each other's
+  replies.</li>
+<li><strong>Route ids</strong> are allocated once and kept across reconnects. The broker's alias recovery matches on
+  them. The advisory listener is id 2, as in C; every other route, raw-data listeners included, takes
+  the next number from 10000.</li>
+<li><strong>Incoming frames</strong> are delivered by <code>control_data</code> (the route id), never by matching the topic
+  again (UC-42).</li>
+<li><strong>Replies</strong> (<code>Response</code> flag) are matched by sequence number in the loop and never queue behind
+  application work. <strong><code>Undeliverable</code></strong> → <code>LinkError::Undeliverable</code> (UC-15).</li>
+<li><strong>Every registration is sent as a request</strong> and its result checked. The link keeps every committed
+  and pending registration by key (route id and name). A request for a key it already holds is
+  answered locally and not sent; changes to one key run one at a time. So when a caller cancels or
+  times out, the task undoes only what that call added: after an accepted or unanswered add of a new
+  key, it sends the removal, under the name the broker stored. It never removes a registration that
+  existed before. Two spellings can be one name to the broker (<code>A.1.Name</code> is stored as <code>A.{i}.Name</code>
+  under a table), so no removal is sent when the link already holds a name on that route that matches
+  the new one with instance numbers and <code>[alias]</code> read as <code>{i}</code>. The same rule applies to
+  subscriptions, by subscription identity (4.3).</li>
+<li><strong>A full queue drops the frame with no reply</strong>, as C does: a new message is dropped when more than
+  25 are already waiting, and a warning is logged
+  (rbus src/rtmessage/rtConnection.c:66, 1789-1800). This holds for the dispatch queue and for each
+  listener's queue. The inbox and advisory paths are not counted: events go to per-subscription buffers
+  (5.3) and advisories into a set.</li>
+</ul>
+<h3 id="33-reconnect-and-replay-uc-08-g1">3.3 Reconnect and replay (UC-08, G1)</h3>
+<p>On read or write failure: <code>Reconnecting</code>; retry every 5 s forever. After connecting, in this order:</p>
+<ol>
+<li>the inbox route;</li>
+<li>every other listener route, with its original id (the advisory listener is one of these, so it is
+   registered once);</li>
+<li>the aliases of each route that was accepted, one at a time;</li>
+<li>a removal for each entry of <code>dropped_aliases</code> whose route was accepted (part 2, risk R-B);</li>
+<li>publish <code>Up</code> with the next generation and the current <code>lost</code> set.</li>
+</ol>
+<p>A refused route puts itself and all its aliases into <code>lost</code>. A refused alias goes into <code>lost</code> with its
+code; a duplicate code does not prove who holds the name, so the status reports only that it is not
+registered to us. Against <code>rtrouted-rs</code>, a name the broker already restored succeeds (broker A7).</p>
+<p><code>add_alias</code> refuses <code>_RTROUTED.ADVISORY</code> (use <code>listen</code>). Aliases are removed under the spelling the
+broker stores; the data-model layer registers only <code>{i}</code> templates, for which both spellings are equal.
+A raw-topic user who aliases an instance name under another table must remove it in <code>{i}</code> form.</p>
+<p><strong>A request is re-sent only if the send itself failed</strong>, with a new sequence number, as C does. One
+already written to the socket is never sent again: its caller waits and ends with a timeout
+(rbus src/rtmessage/rtConnection.c:1076-1102, 1176-1199). Calls made while disconnected wait for <code>Up</code>
+until their own deadline.</p>
+<h2 id="4-rbus-model">4. <code>rbus-model</code></h2>
+<p>Sans-I/O. Provider side only. The shell owns sockets and responders; the engine sees ids.</p>
+<pre><code class="language-rust">pub enum Input {
+    Request { request: RequestId, from: String, element: String, op: Op },
+    HandlerDone { call: CallId, result: HandlerResult },
+    Registered { op: OpId, result: Result&lt;(), i32&gt; },
+    Publish { element: String, data: EventData },
+    PublishRaw { element: String, data: Bytes },
+    PeerGone { inbox: String },
+    Provide { op: OpId, model: Model },
+    Withdraw { op: OpId, registration: RegistrationId },
+    AddRow { table: String, instance: u32, alias: Option&lt;String&gt; }, // provider-owned rows
+    RemoveRow { row: String },
+    CacheLoaded { subscribers: Vec&lt;CachedSubscriber&gt; }, // those that passed the load test (7)
+    Reconnected,                                            // every subscription becomes suspect
+    ProbeResult { inbox: String, routed: Option&lt;bool&gt;,      // None: error or timeout
+                  closed: Vec&lt;u32&gt; },                       // component ids whose marker is gone
+    Tick,
+}
+
+pub enum Output {
+    Call { call: CallId, request: Option&lt;RequestId&gt;, op: HandlerOp },
+    Reply { request: RequestId, body: ReplyBody },
+    SendEvent { listener: String, event_name: String, event: rbus_wire::event::Event },
+    SendRaw { topic: String, data: Bytes },
+    Register { op: OpId, name: String },
+    Unregister { op: OpId, name: String },
+    SaveCache,
+    Probe { inbox: String },   // the shell asks the broker and checks the markers (5.5)
+    SetTimer { at: Instant },
+}
+</code></pre>
+<p>The engine is one call, <code>handle(input, now) -&gt; Vec&lt;Output&gt;</code>; <code>now</code> is the only time it sees.</p>
+<p>The shell maps <code>RequestId</code> to the responder with its original header and connection generation; a
+reply for an old generation is dropped. <code>CallId</code> separates handler runs, so methods can finish out of
+order.</p>
+<h3 id="41-element-tree-and-tables-uc-05-uc-17-to-uc-19">4.1 Element tree and tables (UC-05, UC-17 to UC-19)</h3>
+<ul>
+<li>Only element names and <code>{i}</code> table templates are registered with the broker. <strong>Rows are local</strong>: the
+  C provider instantiates them without registering anything
+  (rbus src/rbus/rbus.c:1232-1250).</li>
+<li>A row has an instance number and an optional alias; both address it. On a consumer's add-row the
+  application's handler <strong>returns</strong> the instance number; <code>AddRow</code> carries one for provider-owned rows.
+  A duplicate number is refused.</li>
+<li>Adding a row: create it, re-arm cached and <code>*</code> subscriptions that match, start value-change tracking,
+  publish <code>ObjectCreated</code>. Removing: the reverse, then publish <code>ObjectDeleted</code> with <code>rowName</code>.</li>
+<li>A table may have a sync hook (dynamic tables). It runs whenever a name is resolved <strong>through</strong> that
+  table, for every operation: get, set, names, add and remove row, method and subscribe, including
+  nested tables (rbus src/rbus/rbus_element.c:557-581). The operation continues after its row changes
+  are applied.</li>
+<li>Names requests are answered in both modes of <code>NamesRequest</code>: element information and row names.</li>
+<li>Partial-path and wildcard gets are expanded here (UC-10). A wildcard query is answered alone, as C
+  does (rbus src/rbus/rbus.c:2063-2098).</li>
+</ul>
+<h3 id="42-provider-dispatch">4.2 Provider dispatch</h3>
+<table>
+<thead>
+<tr>
+<th>Request</th>
+<th>Result</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>get (names, partial, wildcard)</td>
+<td>one handler call per matching leaf, or the table handler</td>
+</tr>
+<tr>
+<td>set</td>
+<td>see below</td>
+</tr>
+<tr>
+<td>commit</td>
+<td>success</td>
+</tr>
+<tr>
+<td>rpc</td>
+<td>method handler; may finish later (UC-14)</td>
+</tr>
+<tr>
+<td>add row, delete row, names</td>
+<td>section 4.1</td>
+</tr>
+<tr>
+<td>subscribe, unsubscribe</td>
+<td>section 4.3</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Set.</strong> The request carries session id, component, <code>rollback</code> and <code>commit</code>. For each property, in
+order: if <code>rollback</code>, read the old value with the get handler (if it has none or it fails, the property
+is still set, is logged as not reversible, and contributes no old value); call the set handler, with <code>commit</code> true
+<strong>only on the last property of a committing request</strong>. When a <strong>setter</strong> fails, if <code>rollback</code>, set the
+earlier properties that have an old value back; a missing setter or element ends the request without
+restoring, as C does (part 3, section 4.2). Restoring goes in the original order, with the failed
+call's options. Reply with the status and the failed name. On success, reply
+with the old values collected, which the caller uses to compensate across components
+(rbus src/rbus/rbus.c:1568-1630, 1665-1680). The library holds no staged values, as in C.</p>
+<h3 id="43-subscriptions-uc-20-to-uc-29">4.3 Subscriptions (UC-20 to UC-29)</h3>
+<p>Identity, as in C: listener inbox, component id, event name, filter, interval, duration and the
+raw-data flag. Each has a subscription id (from 3).</p>
+<ul>
+<li>A table named without its trailing <code>.</code> is refused with invalid event before the hook.</li>
+<li>The subscribe hook is called for <strong>each</strong> subscription added or removed, with the filter and
+  interval. It may reject the subscription, and it decides auto-publish for it.</li>
+<li><strong>Subscribe reply.</strong> Status; then, only if the request asked for the initial value, a presence flag
+  and the event; then the subscription id. This is <code>rbus_wire::body::SubscribeResponse</code> with response
+  meta, not a later event. <strong>C has one other shape:</strong> when the initial-value getter fails, it sends
+  success and the id with no flag (rbus src/rbus/rbus.c:2749-2790). So the decoder treats a
+  successful reply with exactly one remaining integer as id-only, initial value unavailable;
+  <code>decode_for</code> alone would misread it. Our provider answers a failed getter with a false flag and the
+  id. A rejected subscribe may also carry an id, which is ignored.</li>
+<li><strong>Event data names</strong> follow C: a created row has <code>rowName</code>, <code>instNum</code> and <code>alias</code>; a value change
+  has <code>value</code>, <code>oldValue</code> and <code>by</code>; an initial value is <code>initialValue</code>, or for a table or wildcard the
+  <code>numberOfEntries</code> form (rbus src/rbus/rbus.c:1261-1275, 2702-2761,
+  src/rbus/rbus_valuechange.c:216-222).</li>
+<li><strong>Filter identity and evaluation</strong> use C's value comparison, which treats equal numbers of different
+  types as equal. For date-times C returns "equal" whenever the two differ byte for byte
+  (rbus src/rbus/rbus_value.c:1055-1058). <code>rbus-model</code> reproduces this comparison, date-time quirk
+  included; the codec's <code>PartialEq</code> and <code>Value::compare</code> are not used for either.</li>
+<li><strong>Event delivery.</strong> A one-way frame to the listener's inbox, <code>reply_topic</code> = our component name,
+  meta event name = the name the consumer subscribed with, body = the event with its actual instance
+  name, the component id, filter, interval and duration (rbus src/rbus/rbus.c:5906-5921).</li>
+<li><strong>Value change</strong> (UC-21): a property with at least one auto-published, non-interval, non-raw
+  subscription is polled every 2 s (configurable); one poll serves all of them.</li>
+<li><strong>Filters</strong> (UC-22): for value change, publish only when the filter result <strong>changes</strong>, in either
+  direction, with a boolean <code>filter</code> property (rbus src/rbus/rbus.c:5870-5903).</li>
+<li><strong>Interval</strong> (UC-23), when <code>interval &gt; 0</code> on an auto-published property: its own timer, separate
+  from polling. A name ending in <code>.</code> is rejected. Each firing reads the value and sends an <code>Interval</code>
+  event; a failed read sends nothing and does not count. A wildcard name sends <strong>one</strong> aggregate event
+  named by the subscribed expression, with <code>numberOfEntries</code> and the named properties. With
+  <code>duration &gt; 0</code>, after <code>duration / interval</code> events the next firing sends <code>DurationComplete</code> and
+  ends, and both sides drop the subscription. With <code>interval == 0</code>, <code>duration</code> has no effect
+  (rbus src/rbus/rbus.c:1128-1202, src/rbus/rbus_intervalsubscription.c:137-226).</li>
+<li><strong>Raw data:</strong> only events can be subscribed raw; auto-publish is off, and a hook that turns it on rejects the subscription.
+  <code>PublishRaw</code> sends the bytes <strong>once</strong> to <code>rawdata.&lt;eventName&gt;</code>, not per inbox (rbus
+  src/rbus/rbus.c:5790-5806).</li>
+<li><strong>Dead subscribers</strong> (UC-25, G2): <code>PeerGone</code> marks every subscription of that inbox as suspect;
+  5.5 decides removal.</li>
+<li><strong>Persistence</strong> (UC-24, G11): on change, <code>SaveCache</code>; on start, load and re-arm each as its element
+  or row appears, matching <code>*</code> against <code>{i}</code>.</li>
+</ul>
+<h2 id="5-rbus-client">5. <code>rbus-client</code></h2>
+<h3 id="51-public-api">5.1 Public API</h3>
+<pre><code class="language-rust">pub struct Bus { /* one component on a shared Link */ }
+impl Bus {
+    pub async fn open(name: &amp;str) -&gt; Result&lt;Bus&gt;;              // shares the process Link
+    pub async fn open_on(link: &amp;Link, name: &amp;str) -&gt; Result&lt;Bus&gt;; // caller owns the link
+    pub async fn close(self) -&gt; Result&lt;()&gt;;
+
+    // consumer
+    pub async fn get(&amp;self, name: &amp;str) -&gt; Result&lt;Value&gt;;
+    pub async fn get_many(&amp;self, names: &amp;[&amp;str]) -&gt; Result&lt;GetResult&gt;;
+    pub async fn set(&amp;self, name: &amp;str, value: Value, opts: SetOptions) -&gt; Result&lt;()&gt;;
+    pub async fn set_many(&amp;self, values: Vec&lt;(String, Value)&gt;, opts: SetOptions) -&gt; Result&lt;()&gt;;
+    pub async fn invoke(&amp;self, method: &amp;str, args: Object) -&gt; Result&lt;Object&gt;;
+    pub async fn add_row(&amp;self, table: &amp;str, alias: Option&lt;&amp;str&gt;) -&gt; Result&lt;u32&gt;;
+    pub async fn remove_row(&amp;self, row: &amp;str) -&gt; Result&lt;()&gt;;
+    pub async fn row_names(&amp;self, table: &amp;str) -&gt; Result&lt;Vec&lt;RowName&gt;&gt;;
+    pub async fn element_info(&amp;self, path: &amp;str, depth: i32) -&gt; Result&lt;Vec&lt;ElementName&gt;&gt;;
+    pub async fn subscribe(&amp;self, event: &amp;str, opts: SubscribeOptions) -&gt; Result&lt;Subscription&gt;;
+    pub async fn subscribe_many(&amp;self, events: &amp;[(String, SubscribeOptions)])
+        -&gt; Result&lt;Vec&lt;Subscription&gt;&gt;;                          // all or nothing
+    pub async fn create_session(&amp;self) -&gt; Result&lt;Session&gt;;     // UC-12
+
+    // discovery (UC-30 to UC-33)
+    pub async fn owners_of(&amp;self, names: &amp;[&amp;str]) -&gt; Result&lt;Vec&lt;Vec&lt;String&gt;&gt;&gt;;
+    pub async fn elements_of(&amp;self, component_or_path: &amp;str) -&gt; Result&lt;Vec&lt;String&gt;&gt;;
+    pub async fn components(&amp;self) -&gt; Result&lt;Vec&lt;String&gt;&gt;;
+    pub async fn destinations(&amp;self, expression: &amp;str) -&gt; Result&lt;Vec&lt;String&gt;&gt;;
+
+    // provider
+    pub async fn register(&amp;self, model: Model) -&gt; Result&lt;Registration&gt;; // all or nothing
+}
+
+pub struct SetOptions { pub session: u32, pub commit: bool }   // 0 = no session
+pub struct Session { pub id: u32, /* holds its component, so the link stays open */ }
+impl Session { pub async fn close(self) -&gt; Result&lt;()&gt;; }        // Drop closes in the background
+
+pub struct Subscription; // impl Stream&lt;Item = Result&lt;Sample, EventError&gt;&gt;; unsubscribes on drop
+pub enum Sample { Event(Event), Raw { topic: Bytes, data: Bytes } }
+pub struct Model;        // builder: property, table, event, method, each with handlers
+pub struct Registration; // publish, publish_raw, add_row, remove_row; unregisters on drop
+</code></pre>
+<p>Derive macros are left out of v1.</p>
+<h3 id="52-components-and-the-link">5.2 Components and the link</h3>
+<p>C shares one connection per process and gives each component a route (UC-04). So does this design:
+<code>Bus::open</code> uses one shared <code>Link</code>, closed with the last <code>Bus</code> that opened it. Component ids are
+unique per process. Opening a name that is already open in this process closes the old component and
+opens a new one, as C does (rbus src/rbus/rbus.c:2907-2921); calls on the old <code>Bus</code> then fail as
+closed.</p>
+<p>Open, in order: register the component name as a route; create the marker file
+<code>/tmp/.rbus/&lt;pid&gt;_&lt;componentId&gt;</code> (C providers drop cached subscribers that have none); for providers,
+start <code>peers_gone</code>.</p>
+<p>Close (UC-06): remove the marker, unsubscribe this component's events, unregister its names, remove
+its route.</p>
+<h3 id="53-consumer-behaviour">5.3 Consumer behaviour</h3>
+<ul>
+<li>Default timeouts: get 15 s, set 15 s, multi-set 60 s, wildcard get 120 s, discovery 1 s, alias
+  registration 6 s. Per <code>Bus</code> and per call. The C override files are read on each call:
+  <code>/tmp/rbus_&lt;progname&gt;_timeout_get</code>, <code>_timeout_set</code>, <code>_timeout_get_wildcard_query</code> and
+  <code>_timeout_setMulti</code>; the first line is seconds as a number above 0
+  (rbus src/rbus/rbus_handle.c:234-295).</li>
+<li><strong>Events.</strong> The inbox receiver decodes meta and body and matches on component id, meta event name,
+  filter, interval, duration and the raw flag. An event for a subscription this client has abandoned
+  after a timeout gets an unsubscribe (C's "dirty" subscription).</li>
+<li>A subscription already held returns "exists" without a request. Publishing raw data returns element
+  missing or no subscribers as C does.</li>
+<li><strong>Initial value:</strong> decoded from the subscribe reply (<code>SubscribeResponse::decode_for</code>, except for C's
+  id-only reply, 4.3) and given as
+  the first item of the stream, once.</li>
+<li><strong>Raw data:</strong> subscribe with the raw flag, then <code>listen("rawdata.&lt;eventName&gt;")</code>; its frames are
+  <code>Sample::Raw</code>. The listener is removed when the subscription drops or its setup fails.</li>
+<li><code>subscribe</code> retries on destination-not-found: 1 s, doubling to 60 s, 10 minute budget (UC-26).
+  Dropping the future cancels and unsubscribes if a request was already sent. <code>subscribe_many</code>
+  unsubscribes the successful ones if any fails.</li>
+<li>An unsubscribe repeats the filter, interval, duration and raw flag of the subscribe.</li>
+<li>A slow <code>Subscription</code> keeps a bounded buffer and yields <code>EventError::Lagged(n)</code>.</li>
+<li><strong>Get.</strong> A wildcard or partial path: ask <code>destinations</code>, then one request per destination carrying
+  only that query. An <strong>empty</strong> destination list is normal for a leaf pattern such as <code>A.*.Name</code>: then
+  find the owner and send the query to it, still alone. Partial success returns what arrived, but a
+  malformed reply discards everything, as C does (rbus src/rbus/rbus.c:3583-3775). <code>get_many</code>: find
+  owners, one request per component, merge (UC-10).</li>
+<li><strong>Set across components</strong> (UC-11): group by owner, send with <code>rollback</code>, keep the old values each
+  reply returns, and after a <strong>reply</strong> that reports failure (not a transport error) set those back on
+  earlier components, with the original session,
+  <code>commit = true</code> and <code>rollback = false</code> (rbus src/rbus/rbus.c:4264-4288), and stop there. A transport
+  error is recorded and the next group is still set. Best effort; the error names
+  the failed parameter, and says so when compensation failed or old values were missing.</li>
+<li><strong>Discovery.</strong> Owners are asked <strong>one name per request</strong>, because a batched reply concatenates the
+  owners with repeated <code>count</code> keys and cannot be split reliably
+  (rbus src/rtmessage/rtrouted.c:1173-1232). A reply with <code>result != 0</code> and no <code>count</code> is decoded as an
+  error before the normal reply type is tried. <code>_enumerate_elements</code> matches a route expression
+  exactly, so <code>elements_of</code> on a path first finds destinations, then enumerates and filters. Replies
+  with and without <code>result</code> are both accepted (G10).</li>
+<li><strong>Sessions</strong> (UC-12): <code>create_session</code> invokes <code>req_new_s</code>; a non-zero <code>return_value</code> means a session
+  already exists; the id is <code>sessionid</code>. <code>close</code> invokes <code>end_of_s</code> with input <code>session</code> and checks the
+  output <code>result</code>: the call itself can succeed while the manager refuses
+  (rbus src/session_manager/session_manager.c:59-140). <code>create_session</code> runs as its own task: if the
+  caller cancels, the task still waits for the answer and closes a session that was created. The
+  manager publishes <code>currentSessionIDSignal</code> when the session changes; session ids are reused, so a
+  provider application that stages values should subscribe to it and drop them.</li>
+</ul>
+<h3 id="54-provider-behaviour">5.4 Provider behaviour</h3>
+<ul>
+<li><code>register</code> adds names one at a time, each waiting for its result; on any failure it removes the ones
+  already added and returns the error (UC-05).</li>
+<li>Handlers of <strong>all components on a link</strong> run <strong>one at a time, in arrival order</strong>, from the dispatch
+  queue and outside the connection task, as on C's one callback thread per connection
+  (rbus src/rtmessage/rtConnection.c:2060). A method handler may defer its reply, as C's asynchronous
+  response does; it otherwise holds the queue like any handler.</li>
+<li>So a handler that calls an element of its own process waits for a request queued behind itself, and
+  times out, as in C. A cycle across two processes ends the same way.</li>
+<li>A full queue drops the request with no reply (3.2).</li>
+<li>A handler that panics returns an internal error for that request only.</li>
+<li><strong>Wire rules of part 3 that the codec does not apply</strong> live in <code>rbus-client</code>: a request without all
+  three meta strings is answered 9; <code>commit</code> is a case-insensitive <code>TRUE</code> prefix and false when absent;
+  legacy status codes are read per operation; a handler's trace context is carried onto what it sends
+  (part 3, sections 3 to 5).</li>
+<li>A process may have 16 components and 128 listeners, as in C.</li>
+<li>Names in <code>LinkStatus::lost</code> are reported on the <code>Registration</code> that owns them.</li>
+</ul>
+<h3 id="55-removing-dead-subscribers">5.5 Removing dead subscribers</h3>
+<p>A disconnect advisory does not prove death: a consumer whose connection dropped comes back with the
+same inbox and replays its routes, but does <strong>not</strong> subscribe again. Deleting at once would silence it
+for good. And no advisory reaches a provider that was disconnected or has restarted. So there is one
+rule for both:</p>
+<ul>
+<li>A subscription becomes <strong>suspect</strong> on an advisory for its inbox, and every subscription becomes
+  suspect after the provider reconnects.</li>
+<li>60 s later, and again 60 s after that, the provider asks the broker whether the inbox has a route:
+  <code>_enumerate_elements</code> with the inbox as the expression answers <code>count: 0</code> when it does not. Two
+  empty answers remove the subscription <strong>[P3]</strong>; one answer with a route clears the mark. An error or
+  timeout proves nothing and is retried.</li>
+<li>A subscribe or a newer notice restarts the sequence, so an old result cannot remove a newer
+  subscription.</li>
+</ul>
+<p>This works the same for unix and TCP subscribers and on both brokers. Cost: a dead subscriber's state
+lives about two minutes.</p>
+<p><strong>Components that closed while the provider was away.</strong> Their inbox may stay alive because another
+component in that process uses it. For a subscriber on this host, a marker file that existed when the
+subscription was accepted and is now gone means the component closed; the subscription is removed. For
+a remote C subscriber this cannot be told from the inbox, and the subscription stays until the
+process leaves. That limit is accepted.</p>
+<h2 id="6-raw-topic-use-uc-40-to-uc-42">6. Raw-topic use (UC-40 to UC-42)</h2>
+<p><code>rbus-link</code> covers it: <code>listen</code>, <code>add_alias</code>, <code>send</code>, <code>request</code>. For confirm-receipt messages,
+<code>rbus-client</code> replies with one zero byte <strong>before</strong> the application sees the message (UC-40). A <code>*</code> in
+a listener expression is registered literally (G19); the documentation says so.</p>
+<h2 id="7-files-and-configuration">7. Files and configuration</h2>
+<table>
+<thead>
+<tr>
+<th>Path</th>
+<th>Use</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>/tmp/rtrouted</code></td>
+<td>default broker address</td>
+</tr>
+<tr>
+<td><code>/etc/rbus_client.conf</code></td>
+<td>first word overrides the address</td>
+</tr>
+<tr>
+<td><code>/nvram/rbus_disable</code></td>
+<td>if present, <code>open</code> fails</td>
+</tr>
+<tr>
+<td><code>/tmp/.rbus/&lt;pid&gt;_&lt;componentId&gt;</code></td>
+<td>marker, created on open, removed on close</td>
+</tr>
+<tr>
+<td><code>/tmp/rbus_subs_&lt;component&gt;</code></td>
+<td>subscription cache</td>
+</tr>
+</tbody>
+</table>
+<p>The cache uses <strong>C's format</strong>, so a provider can move between the C library and this one and keep its
+subscribers. Each field is a type, a length and a value, little-endian, in C's order, with the filter
+encoded as C does (rbus src/rbus/rbus_subscriptions.c:482-745, src/rbus/rbus_buffer.c,
+src/rbus/rbus_filter.c:220-235). The message codec does not cover this encoding, so <code>rbus-client</code> has
+its own. The file is opened no-follow and non-blocking, and must be a regular file, owned by the
+effective user, with one link, not group or world writable. It is removed when no subscriber is left
+and written by temporary file and rename.</p>
+<p>The load test is C's: an entry is dropped unless the pid at the end of its inbox is running <strong>and</strong>
+its marker file exists; a corrupt file is removed. So a remote subscriber is not restored, and a
+reused pid can look alive (G11), both as in C. Entries that pass are suspect until the broker confirms
+them (5.5).</p>
+<h2 id="8-traceability">8. Traceability</h2>
+<table>
+<thead>
+<tr>
+<th>Use case</th>
+<th>Module</th>
+<th>Test</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>UC-04, UC-06</td>
+<td><code>link::connection</code>, <code>client::bus</code></td>
+<td><code>uc04_inbox_then_component</code>, <code>uc06_close_removes_routes</code></td>
+</tr>
+<tr>
+<td>UC-05</td>
+<td><code>client::register</code></td>
+<td><code>uc05_all_or_nothing</code>, <code>uc05_cancel_undoes</code></td>
+</tr>
+<tr>
+<td>UC-07, UC-25</td>
+<td><code>link::peers</code>, <code>model::subs</code></td>
+<td><code>uc25_dead_removed_after_probes</code>, <code>uc25_reconnecting_consumer_kept</code></td>
+</tr>
+<tr>
+<td>UC-08</td>
+<td><code>link::replay</code></td>
+<td><code>uc08_replay_order</code>, <code>uc08_lost_names_kept</code>, <code>uc08_sent_not_repeated</code></td>
+</tr>
+<tr>
+<td>UC-09, UC-10</td>
+<td><code>client::consumer</code>, <code>model::dispatch</code></td>
+<td><code>uc09_get</code>, <code>uc10_wildcard_alone</code>, <code>uc10_partial_merge</code></td>
+</tr>
+<tr>
+<td>UC-11, UC-12</td>
+<td><code>model::dispatch</code>, <code>client::session</code></td>
+<td><code>uc11_local_rollback</code>, <code>uc11_cross_rollback</code>, <code>uc12_session_fields</code></td>
+</tr>
+<tr>
+<td>UC-13, UC-14</td>
+<td><code>model::dispatch</code></td>
+<td><code>uc14_deferred_method_does_not_block_get</code></td>
+</tr>
+<tr>
+<td>UC-15, UC-16</td>
+<td><code>link::connection</code></td>
+<td><code>uc15_undeliverable</code>, <code>uc16_timeout</code>, <code>uc16_overflow_drops</code></td>
+</tr>
+<tr>
+<td>UC-17 to UC-19</td>
+<td><code>model::tables</code></td>
+<td><code>uc17_row_events</code>, <code>uc19_explicit_instance</code></td>
+</tr>
+<tr>
+<td>UC-20 to UC-24, UC-26 to UC-29</td>
+<td><code>model::subs</code>, <code>client::events</code></td>
+<td><code>uc22_filter_crossing</code>, <code>uc23_duration_end</code>, <code>uc27_initial_in_reply</code>, <code>uc2x_*</code></td>
+</tr>
+<tr>
+<td>UC-30 to UC-33</td>
+<td><code>client::discover</code></td>
+<td><code>uc30_one_name_per_query</code>, <code>uc3x_*</code></td>
+</tr>
+<tr>
+<td>UC-38</td>
+<td><code>link::address</code></td>
+<td><code>uc38_tcp</code></td>
+</tr>
+<tr>
+<td>UC-40 to UC-42</td>
+<td><code>link</code>, <code>client::raw</code></td>
+<td><code>uc40_confirm_receipt</code>, <code>uc42_alias_delivery</code></td>
+</tr>
+</tbody>
+</table>
+<h2 id="9-testing">9. Testing</h2>
+<ul>
+<li><code>rbus-model</code>: unit tests with scripted inputs and a fake clock; property tests for the tree.</li>
+<li><code>rbus-link</code>: a fake broker over a real socket; replay of the recorded fixtures.</li>
+<li><code>rbus-client</code>: against <code>rtrouted-rs</code> in-process tests.</li>
+<li>Interop in a container, both directions: C provider with this consumer, C consumer with this
+  provider, against both brokers, including a broker restart.</li>
+<li>Coverage gate 90 % lines on each crate.</li>
+</ul>
+<h2 id="10-build-order">10. Build order</h2>
+<ol start="0">
+<li><strong>Done:</strong> <code>rbus-wire</code> is in the workspace, with its tests, fixtures, license and attribution.
+   Removing <code>rbus-rs</code> still needs <code>rbus-testkit</code> and its interop suite moved or replaced
+   (broker plan, section 3.6).
+0b. Change <code>rbus-wire</code> to keep string bytes without UTF-8 replacement (part 3, section 3).</li>
+<li><code>rbus-link</code>: connect, request, listen; then reconnect and replay.</li>
+<li><code>rbus-client</code> get and set against C providers.</li>
+<li><code>rbus-model</code> dispatch, then provider registration.</li>
+<li>Events and subscriptions; then tables; then discovery, sessions, raw topics.</li>
+<li>Interop suite. It needs the C build from the broker's milestone M5.</li>
+</ol>
+<h2 id="11-differences-from-c-and-open-items">11. Differences from C, and open items</h2>
+<p>Where this design knowingly differs from the C library is listed once, in part 3 section 11.2
+(C1 to C10).</p>
+<p>Open:</p>
+<table>
+<thead>
+<tr>
+<th>Item</th>
+<th>Proposed</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Where the client lives, and crate names</td>
+<td>one workspace with the broker and <code>rbus-wire</code>; names as above</td>
+</tr>
+</tbody>
+</table>
+</main>
+</div>
+</body>
+</html>

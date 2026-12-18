@@ -1,0 +1,1090 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>rbus broker: low-level design (Rust)</title>
+<style>
+:root {
+  --bg:#fbfaf7; --fg:#1f2328; --muted:#5b6470; --line:#dcd8cf; --card:#fff;
+  --accent:#9a3412; --accent-soft:#fdf0e6; --gap:#b42318; --gap-soft:#fdecea; --ok:#146c43; --ok-soft:#e6f4ec;
+  --code:#f3f1ec;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg:#17181a; --fg:#e6e3dc; --muted:#a09b90; --line:#33322e; --card:#1e1f21;
+    --accent:#f0a36b; --accent-soft:#2b2119; --gap:#f1998f; --gap-soft:#2c1a18; --ok:#7bd1a3; --ok-soft:#14261d; --code:#26272a; }
+}
+* { box-sizing:border-box; }
+body { margin:0; background:var(--bg); color:var(--fg);
+  font:16px/1.6 -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif; }
+.wrap { display:grid; grid-template-columns:290px minmax(0,1fr); gap:40px; max-width:1320px; margin:0 auto; padding:28px 24px 80px; }
+nav { position:sticky; top:16px; align-self:start; max-height:calc(100vh - 32px); overflow:auto;
+  border-right:1px solid var(--line); padding-right:16px; font-size:13.5px; }
+nav strong { display:block; margin-bottom:8px; color:var(--muted); text-transform:uppercase; letter-spacing:.06em; font-size:11.5px; }
+nav ul { list-style:none; margin:0; padding-left:0; }
+nav ul ul { padding-left:12px; border-left:1px solid var(--line); margin:2px 0 6px 4px; }
+nav li { margin:1px 0; }
+nav a { color:var(--fg); text-decoration:none; display:block; padding:1px 4px; border-radius:4px; }
+nav a:hover { background:var(--accent-soft); color:var(--accent); }
+main { min-width:0; }
+h1 { font-size:2rem; line-height:1.2; margin:.2em 0 .4em; }
+h2 { font-size:1.45rem; margin:2.2em 0 .6em; padding-bottom:.25em; border-bottom:2px solid var(--line); }
+h3 { font-size:1.12rem; margin:2em 0 .5em; padding:.45em .7em; background:var(--card);
+  border:1px solid var(--line); border-left:4px solid var(--accent); border-radius:6px; scroll-margin-top:12px; }
+h4 { font-size:1rem; margin:1.4em 0 .3em; color:var(--muted); }
+p, li { max-width:78ch; }
+a { color:var(--accent); }
+a.uc { text-decoration:none; font-weight:600; font-variant-numeric:tabular-nums; border-bottom:1px dotted var(--accent); }
+code { background:var(--code); padding:.08em .35em; border-radius:4px; font:0.9em ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+pre { background:var(--code); padding:12px 14px; border-radius:8px; overflow:auto; border:1px solid var(--line); }
+pre code { background:none; padding:0; }
+table { border-collapse:collapse; width:100%; margin:1em 0; font-size:14.5px; background:var(--card);
+  border:1px solid var(--line); border-radius:8px; display:block; overflow-x:auto; }
+th, td { border:1px solid var(--line); padding:6px 10px; text-align:left; vertical-align:top; }
+th { background:var(--accent-soft); font-weight:650; white-space:nowrap; }
+td code { white-space:nowrap; }
+ul, ol { padding-left:1.4em; }
+li > ul, li > ol { margin:.25em 0; }
+strong.gap { color:var(--gap); }
+.chk { font-size:.7rem; font-weight:700; letter-spacing:.04em; text-transform:uppercase; color:var(--ok);
+  background:var(--ok-soft); padding:2px 7px; border-radius:99px; vertical-align:middle; margin-left:6px; white-space:nowrap; }
+.banner { background:var(--accent-soft); border:1px solid var(--line); border-left:4px solid var(--accent);
+  padding:10px 14px; border-radius:6px; margin:0 0 1.2em; font-size:14.5px; }
+@media (max-width:900px) { .wrap { grid-template-columns:1fr; } nav { position:static; max-height:none; border-right:0;
+  border-bottom:1px solid var(--line); padding-bottom:12px; } }
+@media print { nav { display:none; } .wrap { display:block; } h3 { break-after:avoid; } body { background:#fff; color:#000; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+<nav><strong>Contents</strong><div class="toc">
+<ul>
+<li><a href="#1-crates-and-modules">1. Crates and modules</a></li>
+<li><a href="#2-core-interface-changes">2. Core interface changes</a></li>
+<li><a href="#3-broker-core">3. Broker core</a><ul>
+<li><a href="#31-broker-and-ctx">3.1 broker and ctx</a></li>
+<li><a href="#32-alias">3.2 alias</a></li>
+<li><a href="#33-handlerssubscribe">3.3 handlers::subscribe</a></li>
+<li><a href="#34-reserved">3.4 reserved</a></li>
+<li><a href="#35-tree-and-state">3.5 tree and state</a></li>
+<li><a href="#36-handlersdiscovery-and-reply">3.6 handlers::discovery and reply</a></li>
+<li><a href="#37-handlersdiag">3.7 handlers::diag</a></li>
+</ul>
+</li>
+<li><a href="#4-transport">4. Transport</a><ul>
+<li><a href="#41-public-api">4.1 Public API</a></li>
+<li><a href="#42-tasks-and-channels">4.2 Tasks and channels</a></li>
+<li><a href="#43-peer-identity">4.3 Peer identity</a></li>
+<li><a href="#44-stop">4.4 Stop</a></li>
+</ul>
+</li>
+<li><a href="#5-process-shell">5. Process shell</a><ul>
+<li><a href="#51-start-up">5.1 Start-up</a></li>
+<li><a href="#52-command-line-and-config-p2">5.2 Command line and config (P2)</a></li>
+<li><a href="#53-snapshot-file-a2-a3-a6-a8">5.3 Snapshot file (A2, A3, A6, A8)</a></li>
+<li><a href="#54-stop-p4">5.4 Stop (P4)</a></li>
+<li><a href="#55-sinks">5.5 Sinks</a></li>
+</ul>
+</li>
+<li><a href="#6-failure-handling">6. Failure handling</a></li>
+<li><a href="#7-traceability">7. Traceability</a></li>
+<li><a href="#8-existing-m2-code">8. Existing M2 code</a></li>
+<li><a href="#9-build-order">9. Build order</a></li>
+<li><a href="#10-open-items">10. Open items</a></li>
+</ul>
+</div>
+</nav>
+<main>
+<div class="banner">Generated from <code>04-broker-lld.md</code> by <code>build_html.py</code>. Edit the Markdown, not this page.</div>
+<h1 id="rbus-broker-low-level-design-rust">rbus broker: low-level design (Rust)</h1>
+<p>Status: <strong>draft 3</strong>. Two external review rounds were run, which is the limit; the changes made for
+the second round have not been reviewed. Part 4 of the design-first work, broker half. The client half is <code>05-client-lld.md</code>.</p>
+<p>Inputs: <code>01-use-cases.md</code> (UC-nn, Gn), <code>02-component-design.md</code> (requirements T, C, R, D, H, V, N, A,
+P and decisions DD-n), <code>docs/PLAN.html</code> (section 5 behaviour, section 6 divergences) and the M2 code.</p>
+<p><strong>Part 3, the wire and behaviour contract, is <code>03-contract.md</code>.</strong> Choices marked <strong>[P3]</strong> here are
+settled in its section 12; where the two differ, part 3 wins.</p>
+<p><strong>Rule from the owner: when in doubt, keep the C behaviour.</strong> It applies to every choice not already
+decided in part 2 or PLAN, including the [P3] ones.</p>
+<p>Audience: agents and engineers implementing the broker. <code>04-broker-lld.html</code> is generated from this
+file; edit only this file.</p>
+<h2 id="1-crates-and-modules">1. Crates and modules</h2>
+<p>The three crates of PLAN section 3.1 stay. "M2" marks code that exists.</p>
+<table>
+<thead>
+<tr>
+<th>Crate</th>
+<th>Module</th>
+<th>Holds</th>
+<th>State</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>rbus-broker-core</code></td>
+<td><code>api</code></td>
+<td><code>Core</code>, events, actions, effects, identity and snapshot types</td>
+<td>M2, extended</td>
+</tr>
+<tr>
+<td></td>
+<td><code>broker</code></td>
+<td><code>Broker</code>, lifecycle, expiry, persist emission</td>
+<td>M2, extended</td>
+</tr>
+<tr>
+<td></td>
+<td><code>state</code></td>
+<td>clients, ordered routes, the tree</td>
+<td>M2, small change</td>
+</tr>
+<tr>
+<td></td>
+<td><code>tree</code></td>
+<td>routing tree</td>
+<td>M2, one new method</td>
+</tr>
+<tr>
+<td></td>
+<td><code>dispatch</code></td>
+<td>forwarding, bounce, internal handler selection</td>
+<td>M2, extended for new handlers</td>
+</tr>
+<tr>
+<td></td>
+<td><code>handlers::subscribe</code></td>
+<td>SUBSCRIBE</td>
+<td>M2, extended</td>
+</tr>
+<tr>
+<td></td>
+<td><code>handlers::discovery</code></td>
+<td>the four queries</td>
+<td>new (PLAN M4)</td>
+</tr>
+<tr>
+<td></td>
+<td><code>handlers::diag</code></td>
+<td>diag commands</td>
+<td>new (PLAN M7)</td>
+</tr>
+<tr>
+<td></td>
+<td><code>alias</code></td>
+<td>alias store</td>
+<td>new</td>
+</tr>
+<tr>
+<td></td>
+<td><code>reserved</code></td>
+<td>reserved-namespace predicate</td>
+<td>new</td>
+</tr>
+<tr>
+<td></td>
+<td><code>ctx</code></td>
+<td>per-event borrows</td>
+<td>M2, extended</td>
+</tr>
+<tr>
+<td></td>
+<td><code>outbound</code>, <code>cjson</code>, <code>limits</code></td>
+<td>replies, advisories, parser, limits</td>
+<td>M2</td>
+</tr>
+<tr>
+<td></td>
+<td><code>reply</code></td>
+<td>cJSON-compatible writer with duplicate keys</td>
+<td>new (PLAN M4)</td>
+</tr>
+<tr>
+<td><code>rbus-broker-net</code></td>
+<td><code>server</code></td>
+<td>builder, core task, action execution, stop</td>
+<td>new (PLAN M3a)</td>
+</tr>
+<tr>
+<td></td>
+<td><code>listener</code></td>
+<td>URI parsing, bind, retry, accept</td>
+<td>new</td>
+</tr>
+<tr>
+<td></td>
+<td><code>conn</code></td>
+<td>reader and writer tasks, write queue</td>
+<td>new</td>
+</tr>
+<tr>
+<td></td>
+<td><code>peer</code></td>
+<td>peer identity at accept</td>
+<td>new</td>
+</tr>
+<tr>
+<td></td>
+<td><code>effects</code></td>
+<td>effect channels</td>
+<td>new</td>
+</tr>
+<tr>
+<td><code>rbus-broker</code> (bin <code>rtrouted-rs</code>)</td>
+<td><code>main</code>, <code>cli</code>, <code>config</code>, <code>pidlock</code>, <code>signals</code>, <code>logsink</code>, <code>traffic</code>, <code>snapshot</code>, <code>rundir</code></td>
+<td>process shell</td>
+<td>new (PLAN M3b)</td>
+</tr>
+</tbody>
+</table>
+<p>Dependencies: <code>broker-core</code> takes <code>bytes</code> and <code>rbus-wire</code> only. <code>broker-net</code> adds <code>tokio</code>. The binary
+adds <code>serde</code>/<code>serde_json</code> (config and snapshot) and <code>rustix</code> (euid, file lock, no-follow open). No
+other new dependency is needed.</p>
+<h2 id="2-core-interface-changes">2. Core interface changes</h2>
+<p>Only additions. <code>Core::handle</code> keeps its signature.</p>
+<pre><code class="language-rust">/// Unix peer credentials. `start_time` is new.
+pub struct Cred {
+    pub uid: u32,
+    pub gid: u32,
+    pub pid: Option&lt;i32&gt;,
+    /// Field 22 of /proc/&lt;pid&gt;/stat, read by the transport at accept. None if unreadable.
+    pub start_time: Option&lt;u64&gt;,
+}
+
+/// The part of a peer's identity used to match alias owners (A1).
+pub enum PeerId {
+    Unix { pid: i32, start_time: u64 },
+    Tcp { ip: IpAddr },
+}
+
+impl Peer {
+    /// None when credentials or start time are missing: no alias recovery for this client.
+    pub fn identity(&amp;self) -&gt; Option&lt;PeerId&gt;;
+}
+
+pub struct OwnerKey {
+    pub inbox: Bytes,
+    pub expression: Bytes,
+    pub route_id: u32,
+    pub peer: PeerId,
+}
+
+pub struct AliasName {
+    /// As the client spelled it.
+    pub original: Bytes,
+    /// As the tree stored it (`A.1.Name` under a table is stored as `A.{i}.Name`).
+    pub effective: Bytes,
+}
+
+pub struct PersistedEntry {
+    pub key: OwnerKey,
+    /// Core time. None while the owner is connected.
+    pub deadline: Option&lt;Timestamp&gt;,
+    /// In registration order, in shared chunks of at most 64.
+    pub aliases: Vec&lt;Arc&lt;[AliasName]&gt;&gt;,
+}
+
+pub struct Snapshot {
+    pub entries: Vec&lt;PersistedEntry&gt;,
+}
+
+pub enum Effect {
+    // ... existing variants ...
+    /// The whole alias store after this event changed it. Latest value wins.
+    Persist(Arc&lt;Snapshot&gt;),
+}
+
+impl Broker {
+    /// `Broker::new` is unchanged; this adds entries loaded by the binary, each with a deadline (A3).
+    pub fn with_restored(config: BrokerConfig, restored: Vec&lt;PersistedEntry&gt;) -&gt; Self;
+}
+</code></pre>
+<p>Choices:</p>
+<ul>
+<li><strong>Restore is a constructor argument,</strong> not an event. The binary builds the core before the transport
+  exists, so no new event or transport path is needed. <code>BrokerConfig</code> gains only <code>debug_route</code> (5.2).</li>
+<li><strong>Core time</strong> comes from a clock the binary gives the transport (<code>Builder::clock</code>): milliseconds on
+  the boot clock, which counts time asleep. Deadlines therefore need no conversion, and the snapshot
+  stores core time as it is. The default clock, used in tests, is monotonic since <code>build</code>. The core
+  reads no clock.</li>
+<li><code>PeerId</code>, <code>OwnerKey</code> and <code>AliasName</code> derive <code>Ord</code>, <code>Eq</code>, <code>Clone</code> and <code>Debug</code> (they are map keys);
+  <code>PersistedEntry</code> and <code>Snapshot</code> derive <code>Clone</code>, <code>Debug</code>, <code>PartialEq</code> and <code>Eq</code>, as <code>Effect</code> does.</li>
+<li><code>peer.pid</code> is part of <code>PeerId</code> as well as the start time. Part 2 names the start time; the pid is
+  added because the inbox name is chosen by the client and two processes can start in one clock tick.</li>
+<li><strong>Chunked alias lists.</strong> A provider registers elements one at a time, and each registration emits a
+  snapshot. With chunks, one registration copies at most 64 names plus a vector of n/64 pointers per
+  entry. This cuts the quadratic cost of a flat copy by about 64; it does not remove it, and the tree
+  already scans a list on each add. Measure a start-up with 10 000 elements before relying on it.</li>
+</ul>
+<h2 id="3-broker-core">3. Broker core</h2>
+<h3 id="31-broker-and-ctx">3.1 <code>broker</code> and <code>ctx</code></h3>
+<pre><code class="language-rust">pub struct Broker {
+    state: State,
+    aliases: AliasStore,
+    log: Logger,
+    traffic_monitor: bool,
+    euid: u32,
+}
+</code></pre>
+<p>Handlers reach state only through <code>Ctx</code>, so it grows with it:</p>
+<pre><code class="language-rust">pub(crate) struct Ctx&lt;'a&gt; {
+    pub(crate) state: &amp;'a mut State,
+    pub(crate) aliases: &amp;'a mut AliasStore,   // new
+    pub(crate) log: &amp;'a mut Logger,
+    pub(crate) out: &amp;'a mut Vec&lt;Action&gt;,
+    pub(crate) now: Timestamp,
+    pub(crate) traffic_monitor: &amp;'a mut bool, // was a copy; diag changes it
+    pub(crate) euid: u32,                     // new; diag gate
+}
+</code></pre>
+<p><code>dispatch</code> dereferences <code>traffic_monitor</code>. Every place that builds a <code>Ctx</code>, including the unit tests
+in <code>dispatch.rs</code>, <code>handlers/subscribe.rs</code>, <code>outbound.rs</code> and <code>ctx.rs</code>, gains the new fields.</p>
+<p><code>handle(event)</code> runs these steps in order:</p>
+<ol>
+<li><code>aliases.expire(now)</code>: drop pending entries whose deadline has passed (A6). Cheap: the store keeps
+   the earliest deadline and returns at once when <code>now</code> is before it.</li>
+<li>Handle the event:
+   - <code>Connected</code>: <code>state.add_client</code> (unchanged).
+   - <code>Frame</code>: <code>dispatch</code> (unchanged path).
+   - <code>Closed { reason }</code>: as M2 (advisory unless <code>Stopping</code>, clear routes, remove client), then
+     <code>aliases.closed(client, reason)</code>.</li>
+<li>If <code>aliases.take_dirty()</code>, push <code>Effect::Persist(aliases.snapshot())</code> once.</li>
+</ol>
+<p><code>Closed(Stopping)</code> never marks the store dirty (A9), so stopping cannot overwrite a good snapshot
+with an empty one.</p>
+<h3 id="32-alias">3.2 <code>alias</code></h3>
+<p>Pure data. It holds no routes and calls nothing; the SUBSCRIBE handler and <code>broker</code> drive it.</p>
+<pre><code class="language-rust">pub(crate) struct AliasStore {
+    entries: Vec&lt;Entry&gt;,               // insertion order, so snapshots are deterministic
+    by_key: BTreeMap&lt;OwnerKey, usize&gt;,
+    /// Every connected client that holds a route with this key, with or without aliases.
+    claims: BTreeMap&lt;OwnerKey, Claim&gt;,
+    next_deadline: Option&lt;Timestamp&gt;,
+    dirty: bool,
+}
+
+struct Entry {
+    key: OwnerKey,
+    holder: Holder,
+    aliases: AliasList,                // chunked; each name has a `restored` flag kept beside it
+}
+
+enum Holder {
+    Pending { deadline: Timestamp },
+    Live { client: ClientId, route: RouteId },
+}
+
+struct Claim {
+    holders: BTreeMap&lt;ClientId, RouteId&gt;,
+    /// Set when a second client appears; cleared only when no holder is left (A1).
+    ambiguous: bool,
+}
+</code></pre>
+<table>
+<thead>
+<tr>
+<th>Operation</th>
+<th>Called by</th>
+<th>Effect</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>claim(key, client, route) -&gt; Vec&lt;AliasName&gt;</code></td>
+<td>SUBSCRIBE, after <strong>every</strong> new client route</td>
+<td>Adds a holder. A second client makes the key ambiguous: drop its entry and log. Otherwise a pending entry becomes live and its names are returned.</td>
+</tr>
+<tr>
+<td><code>keep_restored(route, names)</code></td>
+<td>SUBSCRIBE, after re-attaching</td>
+<td>Stores only the names that were added, each marked restored.</td>
+</tr>
+<tr>
+<td><code>record(key, client, route, name)</code></td>
+<td>SUBSCRIBE, after a successful alias add</td>
+<td>Nothing if the key is ambiguous or the store is at its size limit (below; logged). Otherwise creates the entry if needed and appends.</td>
+</tr>
+<tr>
+<td><code>replay(route, original) -&gt; bool</code></td>
+<td>SUBSCRIBE, before an alias add</td>
+<td>True if <code>original</code> is a restored name of this route; clears the mark (A7). Always false for <code>_RTROUTED.ADVISORY</code>.</td>
+</tr>
+<tr>
+<td><code>removed_alias(route, topic)</code></td>
+<td>SUBSCRIBE, after a successful removal</td>
+<td>Drops names whose effective form equals <code>topic</code>, ignoring one trailing <code>.</code>. All advisory occurrences go together (A5).</td>
+</tr>
+<tr>
+<td><code>removed_route(route)</code></td>
+<td>SUBSCRIBE, after removing a route</td>
+<td>Drops the entry and this holder.</td>
+</tr>
+<tr>
+<td><code>closed(client, reason)</code></td>
+<td><code>broker</code></td>
+<td><code>Stopping</code>: nothing. Otherwise drop this client's live entries and holds (A9).</td>
+</tr>
+<tr>
+<td><code>expire(now)</code></td>
+<td><code>broker</code></td>
+<td>Drops overdue pending entries.</td>
+</tr>
+</tbody>
+</table>
+<p>A client gets no hold and no entry, with one log line, when <code>peer.identity()</code> is <code>None</code> or it has no
+inbox. The key is built from the client's inbox, the route's stored expression, the route id and the
+peer identity.</p>
+<p><strong>Size limit.</strong> The store keeps an upper bound of its encoded size: for each name,
+<code>2 × (original + effective) + 16</code> bytes, and for each entry <code>2 × (inbox + expression) + 200</code>. Every
+byte of a printable name encodes as at most two. The bound may not pass 32 MiB <strong>[P3]</strong>, so every
+snapshot written can be loaded. A name over the limit is registered but not recoverable; this limits
+A1 and needs a line in the README.</p>
+<h3 id="33-handlerssubscribe">3.3 <code>handlers::subscribe</code></h3>
+<p>The M2 flow stays. The new steps are marked <strong>+</strong>.</p>
+<p>Add (<code>add == 1</code>):</p>
+<ol>
+<li>Parse and validate as now (PLAN 5.2).</li>
+<li><strong>+</strong> <code>reserved::check(topic)</code>; if reserved, <code>rc = 1003</code> <strong>[P3]</strong>, log, and skip to the reply. A
+   frame that is not a request gets the log line only (N2).</li>
+<li>If the sender has a route with this <code>route_id</code> (alias):</li>
+<li><strong>+</strong> If <code>aliases.replay(route, topic)</code>: <code>rc = 0</code>, change nothing.</li>
+<li>Otherwise <code>state.add_alias_named</code>, which returns the effective name. <strong>+</strong> On success,
+      <code>aliases.record</code>.</li>
+<li>Otherwise (new route): add it and send the connect advisory as now. <strong>+</strong> Then <code>claim</code>; for each
+   returned name in order, take its <strong>effective</strong> form and skip it if it is <code>reserved</code>, if
+   <code>tree.peek_name</code> says it would now be stored under a different name, or if the add fails (A5; log
+   each skip). Pass the successful ones to <code>keep_restored</code>.</li>
+<li>Reply if the frame is a request.</li>
+</ol>
+<p>Removal (<code>add != 1</code>): unchanged, then <strong>+</strong> <code>removed_route</code> or <code>removed_alias</code> when <code>rc == 0</code>.</p>
+<p>An effective name is built from the tree's node names, so it can grow past the 512 bytes the tree
+accepts as input. Replaying such a name fails and <strong>only that name is skipped</strong>, with a log line; the
+rest of the snapshot loads. This limits A1 and belongs in the README.</p>
+<p>Restoring the effective form matters. A provider may hold <code>A.1.Name</code> under another provider's table,
+stored as <code>A.{i}.Name</code>. If it reconnects before the table owner, adding the original spelling would
+create a literal node <code>1</code> and the table could not return. The original spelling is kept only to
+recognise the owner's replay (A7).</p>
+<p>The reverse case needs the <code>peek_name</code> check. An alias stored literally as <code>A.1.Name</code> would, after
+another provider has registered <code>A.{i}.Seed</code>, be stored as <code>A.{i}.Name</code> and cover every instance. It
+is skipped. The check is made before adding, because removing a wrong alias afterwards would not
+restore the tree's history.</p>
+<p>The order in step 4 is: advisory, re-attach, reply. All three are in one <code>handle</code> call, so no request
+can arrive between the route and its aliases.</p>
+<h3 id="34-reserved">3.4 <code>reserved</code></h3>
+<pre><code class="language-rust">/// True if no client may register `expression` (N1). `expression` is the bytes before the first NUL.
+pub(crate) fn check(expression: &amp;[u8]) -&gt; bool;
+</code></pre>
+<p>Rules, on tokens split at <code>.</code> with one trailing <code>.</code> ignored:</p>
+<ul>
+<li>first token <code>_RTROUTED</code>, and the expression is not exactly <code>_RTROUTED.ADVISORY</code>: reserved;</li>
+<li>first token is <code>_registered_components</code>, <code>_enumerate_elements</code> or <code>_trace_origin_object</code>, and
+  either there is no other token or the second token starts with <code>{</code>: reserved;</li>
+<li>everything else: allowed.</li>
+</ul>
+<p>Removal is not checked.</p>
+<h3 id="35-tree-and-state">3.5 <code>tree</code> and <code>state</code></h3>
+<p>New methods, with the old ones kept so existing tests and the reference model are untouched:</p>
+<pre><code class="language-rust">impl&lt;R: Copy + Ord&gt; RoutingTree&lt;R&gt; {
+    /// As `add`, returning the name as stored. `add` calls this and drops the name.
+    pub fn add_named(&amp;mut self, expr: &amp;[u8], route: R, err_on_dup: bool)
+        -&gt; Result&lt;Vec&lt;u8&gt;, TreeError&gt;;
+    /// The name `add_named` would store, without changing the tree.
+    pub fn peek_name(&amp;self, expr: &amp;[u8]) -&gt; Result&lt;Vec&lt;u8&gt;, TreeError&gt;;
+}
+</code></pre>
+<p><code>State</code> passes both on. A property test holds <code>peek_name</code> equal to the name <code>add_named</code> then returns.
+Nothing else in the tree changes.</p>
+<h3 id="36-handlersdiscovery-and-reply">3.6 <code>handlers::discovery</code> and <code>reply</code></h3>
+<p><code>dispatch</code> selects by exact topic bytes, as it does for SUBSCRIBE:</p>
+<table>
+<thead>
+<tr>
+<th>Topic</th>
+<th>Function</th>
+<th>Reads</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>_registered_components</code></td>
+<td><code>registered_components</code></td>
+<td><code>state.routes()</code></td>
+</tr>
+<tr>
+<td><code>_RTROUTED.INBOX.QUERY</code></td>
+<td><code>query</code></td>
+<td><code>tree.resolve_partial</code></td>
+</tr>
+<tr>
+<td><code>_enumerate_elements</code></td>
+<td><code>enumerate_elements</code></td>
+<td>route by expression, <code>tree.route_topics</code></td>
+</tr>
+<tr>
+<td><code>_trace_origin_object</code></td>
+<td><code>trace_origin</code></td>
+<td><code>tree.lookup</code> per name</td>
+</tr>
+</tbody>
+</table>
+<p>Each has the signature <code>fn(&amp;mut Ctx, ClientId, &amp;RawHeader, &amp;[u8])</code>, replies only to requests, and
+follows PLAN 5.8. <code>reply</code> provides an ordered JSON writer that can emit a key twice:</p>
+<pre><code class="language-rust">pub(crate) struct Object { /* growing buffer */ }
+impl Object {
+    pub fn number(&amp;mut self, key: &amp;str, value: i32) -&gt; &amp;mut Self;
+    pub fn array&lt;'a&gt;(&amp;mut self, key: &amp;str, items: impl Iterator&lt;Item = &amp;'a [u8]&gt;) -&gt; &amp;mut Self;
+    pub fn finish(self) -&gt; Bytes; // cJSON_PrintUnformatted layout, no trailing NUL
+}
+</code></pre>
+<p><code>_trace_origin_object</code> appends to one <code>items</code> array while adding <code>count</code> keys, so it builds the item
+list first and writes the object in cJSON's final key order.</p>
+<h3 id="37-handlersdiag">3.7 <code>handlers::diag</code></h3>
+<p><code>fn diag(ctx, sender, header, payload)</code>. Two gates in order (PLAN 5.9): the inbox starts with
+<code>rt_diag.</code>; every command except <code>heartbeat</code> needs a unix peer with uid 0 or <code>euid</code>. Never replies.</p>
+<table>
+<thead>
+<tr>
+<th>Command</th>
+<th>Output</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>enableVerboseLogs</code>, <code>disableVerboseLogs</code></td>
+<td>core log level, <code>Effect::SetLogLevel</code></td>
+</tr>
+<tr>
+<td><code>logRoutingStats</code>, <code>logRoutingTopics</code>, <code>logRoutingRoutes</code></td>
+<td><code>Effect::RoutingDump</code></td>
+</tr>
+<tr>
+<td><code>enableTrafficMonitor</code>, <code>disableTrafficMonitor</code></td>
+<td>core flag</td>
+</tr>
+<tr>
+<td><code>addNewListener</code></td>
+<td><code>Action::Listen { uri }</code></td>
+</tr>
+<tr>
+<td><code>shutdown</code></td>
+<td><code>Action::Stop</code></td>
+</tr>
+<tr>
+<td><code>heartbeat</code>, <code>dumpBenchmarkData</code>, <code>resetBenchmarkData</code></td>
+<td>log only</td>
+</tr>
+</tbody>
+</table>
+<h2 id="4-transport">4. Transport</h2>
+<h3 id="41-public-api">4.1 Public API</h3>
+<pre><code class="language-rust">pub struct Builder { /* limits */ }
+impl Builder {
+    pub fn queue_frames(self, n: usize) -&gt; Self;      // default 256
+    pub fn queue_bytes(self, n: usize) -&gt; Self;       // default 16 MiB [P3]
+    pub fn max_payload(self, n: usize) -&gt; Self;       // default 8 MiB (D3); build() rejects
+                                                      // n &gt; usize::MAX - 582
+    pub fn max_clients(self, n: usize) -&gt; Self;       // default 1024 [P3]
+    pub fn drain_timeout(self, d: Duration) -&gt; Self;  // default 1 s
+    pub fn clock(self, f: impl Fn() -&gt; Timestamp + Send + 'static) -&gt; Self; // event time
+    pub fn build&lt;C: Core&gt;(self, core: C) -&gt; Result&lt;(Server&lt;C&gt;, ServerHandle, Effects), BuildError&gt;;
+}
+
+impl&lt;C: Core&gt; Server&lt;C&gt; {
+    pub async fn run(self) -&gt; Result&lt;(), ServerError&gt;; // returns after stop
+}
+
+#[derive(Clone)]
+pub struct ServerHandle { /* sender into the core task */ }
+impl ServerHandle {
+    /// Resolves when bound or when the retry policy gives up.
+    pub async fn listen(&amp;self, uri: &amp;str, retry: Retry) -&gt; Result&lt;Bound, ListenError&gt;;
+    pub async fn stop(&amp;self);
+}
+
+pub struct Effects {
+    pub log_level: watch::Receiver&lt;Level&gt;,
+    pub persist: watch::Receiver&lt;Option&lt;Arc&lt;Snapshot&gt;&gt;&gt;,
+    pub records: mpsc::Receiver&lt;Record&gt;, // log, traffic, routing dump; bounded, dropped and counted (D9)
+}
+</code></pre>
+<p><code>Persist</code> has its own <code>watch</code> channel, so a full record channel can never drop it. Receivers of the
+two <code>watch</code> channels copy the value out and release the borrow at once
+(<code>borrow_and_update().clone()</code>), because a held borrow blocks the core task's send. A test uses a
+slow sink.</p>
+<h3 id="42-tasks-and-channels">4.2 Tasks and channels</h3>
+<pre><code class="language-text">accept task (per listener)--Accepted{stream, peer}---+
+reader task (per client)  --Frame | ReadEnd---------+--&gt; core task --try_send--&gt; writer queue
+writer task (per client)  --WriteFailed-------------+        |                  (per client)
+ServerHandle              --Listen | Stop-----------+        +--&gt; Effects channels
+</code></pre>
+<p>One bounded inbound channel feeds the core task. Readers may wait on it (that pushes back on the
+sending client only). The core task never waits: writer queues use <code>try_send</code>, effect channels drop
+or overwrite.</p>
+<p>Per client the core task keeps:</p>
+<pre><code class="language-rust">struct ClientLink {
+    queue: mpsc::Sender&lt;RawFrame&gt;,
+    queued_bytes: Arc&lt;AtomicUsize&gt;, // added on enqueue, subtracted after write
+    closing: Option&lt;CloseReason&gt;,   // the first terminal cause wins
+    reader: AbortHandle,
+    writer: AbortHandle,
+}
+</code></pre>
+<p>All reader and writer tasks are spawned into one <code>JoinSet</code> that the core task also polls. A task that
+panics or ends without reporting is seen there and becomes a read or write error for its client; the
+first terminal cause wins, so each client still gets exactly one <code>Closed</code>.</p>
+<p>The reader checks the announced header length with <code>peek_len</code> and disconnects above 582 bytes before
+decoding (D14).</p>
+<p><strong>Client limit.</strong> As C does with its descriptor limit (rbus src/rtmessage/rtrouted.c:1869-1872), a
+connection over the limit is accepted and closed at once, with a log line. The core task counts
+clients and closes the stream before registering it, so it gets neither <code>Connected</code> nor <code>Closed</code>. The
+default of 1024 is near C's <code>FD_SETSIZE</code>.</p>
+<p>The one-<code>Connected</code>-one-<code>Closed</code> rule (part 2, T1) covers <strong>admitted</strong> connections. A stream refused
+at the limit, or still unregistered at stop, is never admitted: the core does not learn of it, as in C,
+and no advisory is sent. A test covers both cases.</p>
+<p>A frame that would take <code>queued_bytes</code> over <code>queue_bytes</code> closes the client with <code>QueueFull</code>, except
+when the queue is empty, so one frame of up to <code>max_payload</code> always fits.</p>
+<p>Ordering rules are those of PLAN 3.2 and are not restated here: <code>Connected</code> before reader and writer
+start; actions of one batch in order; <code>Closed</code> for a batch delivered before the next external event;
+half-close drains the writer within <code>drain_timeout</code>.</p>
+<h3 id="43-peer-identity">4.3 Peer identity</h3>
+<p>At accept, <code>peer::identify(&amp;stream)</code>:</p>
+<ul>
+<li>unix: <code>UnixStream::peer_cred()</code> for uid, gid and pid, then read <code>/proc/&lt;pid&gt;/stat</code> and take field
+  22, parsing after the last <code>)</code> because the command name may contain spaces;</li>
+<li>tcp: the peer address.</li>
+</ul>
+<p>A failed read leaves <code>start_time = None</code>: the client works but gets no alias recovery.</p>
+<h3 id="44-stop">4.4 Stop</h3>
+<p>On <code>ServerHandle::stop</code> or <code>Action::Stop</code>:</p>
+<ol>
+<li>Stop accepting and cancel pending binds. A stream accepted but not yet registered is closed and
+   gets neither <code>Connected</code> nor <code>Closed</code>, as PLAN 3.3 says: it never became a client. A connection
+   already closing keeps its first cause.</li>
+<li>Let writers drain for at most <code>drain_timeout</code>.</li>
+<li>Close every socket.</li>
+<li>Call <code>handle(Closed { Stopping })</code> for each remaining client. From these calls, only effects are
+   applied; socket actions are discarded.</li>
+<li>Remove the unix socket files this server bound.</li>
+<li><code>run</code> returns, dropping the effect senders.</li>
+</ol>
+<p>Signals and the diag stop command both end here, so there is one cleanup path. Step 4 differs from
+PLAN 3.3, which discards everything. Step 5 moves socket removal from the shell (part 2, P4) into the
+transport, which is the part that knows what it bound, including listeners added at run time. Each
+bound path is held by a guard that unlinks it when dropped. Every step is bounded, so <code>run</code> always
+returns, and <strong>nothing aborts it</strong>: every registered connection gets its <code>Closed</code>, including when the
+drain time runs out with writes pending. A test forces that case.</p>
+<h2 id="5-process-shell">5. Process shell</h2>
+<h3 id="51-start-up">5.1 Start-up</h3>
+<ol>
+<li>Take the pid lock, before reading the command line as C does
+   (rbus src/rtmessage/rtrouted.c:1940-1953): open <code>/tmp/rtrouted.pid</code>, <code>flock</code> exclusive and
+   non-blocking; then check that the path still names the locked file (same device and inode), and
+   retry if not. Held: exit 12. Cannot be opened: print why and exit 0, as C does.</li>
+<li>Parse the command line. Install signal handlers.</li>
+<li>Read the config file, if it exists. Unparsable: exit 1.</li>
+<li>Create <code>/tmp/.rbus</code> (0755). Failure: warn (P7).</li>
+<li>Load the snapshot (5.3).</li>
+<li>Build the core with <code>with_restored</code>, then <code>Server</code> with the boot-clock function.</li>
+<li>Start the effect tasks and <code>run</code>.</li>
+<li>Request every listener concurrently, while serving and watching signals. If <strong>no</strong> listener is
+   bound within 180 s <strong>[P3]</strong>, or all requests have already failed, log and exit 2 (P3). Once one is
+   bound, the others keep retrying in the background as in PLAN 5.11.</li>
+<li>Wait for a signal or for <code>run</code> to return.</li>
+</ol>
+<h3 id="52-command-line-and-config-p2">5.2 Command line and config (P2)</h3>
+<table>
+<thead>
+<tr>
+<th>Option</th>
+<th>Effect</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>-s, --socket &lt;uri&gt;</code></td>
+<td>listener, repeatable; default <code>unix:///tmp/rtrouted</code></td>
+</tr>
+<tr>
+<td><code>-c, --config &lt;path&gt;</code></td>
+<td>default <code>/etc/rtrouted.conf</code>; its listeners and <code>log_level</code> replace the command line's</td>
+</tr>
+<tr>
+<td><code>-l, --log-level &lt;level&gt;</code></td>
+<td>log level</td>
+</tr>
+<tr>
+<td><code>-r, --debug-route</code></td>
+<td>enable the traffic monitor (D6)</td>
+</tr>
+<tr>
+<td><code>-f</code>, <code>-d</code></td>
+<td>accepted and ignored</td>
+</tr>
+<tr>
+<td><code>--alias-store &lt;path&gt;</code></td>
+<td>new; default <code>/tmp/rbus-broker.aliases</code> <strong>[P3]</strong></td>
+</tr>
+<tr>
+<td><code>--max-clients &lt;n&gt;</code></td>
+<td>new</td>
+</tr>
+</tbody>
+</table>
+<p>Also kept from PLAN: the long option names, <code>--help</code>, the <code>spake2plus</code> warning, and the traffic monitor switched on when <code>/nvram/rtrouted_traffic_monitor</code>
+exists. In C, <code>-r</code> also adds a <code>&gt;</code> route that <code>_registered_components</code> lists
+(rbus src/rtmessage/rtrouted.c:2026-2033). So with <code>BrokerConfig::debug_route</code> set, that reply
+includes <code>&gt;</code>; no route is added. The D6 row in PLAN needs this sentence.</p>
+<h3 id="53-snapshot-file-a2-a3-a6-a8">5.3 Snapshot file (A2, A3, A6, A8)</h3>
+<p>JSON, version 1 <strong>[P3]</strong>. Registered names are printable ASCII, so strings are safe.</p>
+<pre><code class="language-json">{&quot;version&quot;:1,&quot;boot_id&quot;:&quot;…&quot;,&quot;entries&quot;:[
+  {&quot;inbox&quot;:&quot;rbus.prov.INBOX.812&quot;,&quot;expression&quot;:&quot;com.example.prov&quot;,&quot;route_id&quot;:10000,
+   &quot;peer&quot;:{&quot;unix&quot;:{&quot;pid&quot;:812,&quot;start_time&quot;:44120}},&quot;deadline_boot_ms&quot;:null,
+   &quot;aliases&quot;:[[&quot;Device.X.1.Name&quot;,&quot;Device.X.{i}.Name&quot;]]}]}
+</code></pre>
+<p>Load, in order. Any failure means "start empty", with one log line naming the cause:</p>
+<ol>
+<li>open with no-follow and non-blocking; regular file; owned by euid; no group or other permission
+   bits; at most 32 MiB (the store's size limit, 3.2);</li>
+<li>parse; <code>version == 1</code>; <code>boot_id</code> equals <code>/proc/sys/kernel/random/boot_id</code>; every original name
+   passes <code>validate_string</code> and is not reserved; every effective name is printable (it can exceed 127
+   bytes); keys are unique;</li>
+<li>give every entry without a deadline <code>now + 10 min</code>; drop entries past their deadline;</li>
+<li>write the file back; if the write fails, start empty (A3).</li>
+</ol>
+<p>"Now" is <code>rustix</code>'s boot-time clock, the same function the transport is given. <code>deadline_boot_ms</code> is
+core time.</p>
+<p>Write: serialize to <code>&lt;path&gt;.&lt;pid&gt;.tmp</code> (removed first if present, then created exclusively, 0600),
+and <code>rename</code> over the path, so a file left by a crash cannot block later writes. One writer task owns
+the file. It takes the latest value from the <code>persist</code> channel, so bursts collapse into one write,
+and when the channel closes it writes the final value and ends. No <code>fsync</code>: the file is only valid
+within one boot (A8).</p>
+<h3 id="54-stop-p4">5.4 Stop (P4)</h3>
+<p>A TERM or INT signal calls <code>handle.stop()</code>; the diag stop command reaches the same point from inside.
+Then: wait for <code>run</code> to return (4.4); wait at most 2 s for the snapshot writer's final write; remove the pid file; exit 0 (P4). If the final write fails or times out, log
+it: persistence is best effort (A2) and the previous snapshot stays in place.</p>
+<p>The broker stays in the foreground, so the shipped <code>rbus.service</code> must stop using <code>Type=forking</code> (P5).</p>
+<h3 id="55-sinks">5.5 Sinks</h3>
+<ul>
+<li><strong>Log sink:</strong> one task writes <code>Record::Log</code> and <code>RoutingDump</code> to stderr; reports the drop count.</li>
+<li><strong>Traffic sink:</strong> appends one line per <code>TrafficLog</code> (PLAN 5.10); opens with no-follow and
+  non-blocking, requires a regular file, mode 0600, owned by euid, one link.</li>
+</ul>
+<h2 id="6-failure-handling">6. Failure handling</h2>
+<table>
+<thead>
+<tr>
+<th>Failure</th>
+<th>Behaviour</th>
+<th>Where</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Bad header or oversized payload</td>
+<td>close with <code>BadFrame</code> (D2, D3, D12, D14)</td>
+<td><code>conn</code></td>
+</tr>
+<tr>
+<td>Bad request body</td>
+<td>error reply or silence per PLAN 5</td>
+<td>handlers</td>
+</tr>
+<tr>
+<td>Writer queue full</td>
+<td>close that client (T3)</td>
+<td><code>server</code></td>
+</tr>
+<tr>
+<td>Accept error (<code>EMFILE</code> and similar)</td>
+<td>log, wait 100 ms, continue</td>
+<td><code>listener</code></td>
+</tr>
+<tr>
+<td>Client limit reached</td>
+<td>accept, close, log</td>
+<td><code>server</code></td>
+</tr>
+<tr>
+<td>Panic in a reader or writer task</td>
+<td>treated as a read or write error for that client</td>
+<td><code>server</code></td>
+</tr>
+<tr>
+<td>Panic in the core task</td>
+<td>process exits non-zero; the supervisor restarts it</td>
+<td><code>server</code></td>
+</tr>
+<tr>
+<td>Snapshot unreadable or unwritable</td>
+<td>log; run without recovery</td>
+<td><code>snapshot</code></td>
+</tr>
+</tbody>
+</table>
+<h2 id="7-traceability">7. Traceability</h2>
+<p>Test names follow the repo convention. "M2" means the test family exists today.</p>
+<table>
+<thead>
+<tr>
+<th>Requirement</th>
+<th>Module</th>
+<th>Test (crate)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>T1</td>
+<td><code>server</code></td>
+<td><code>t1_one_connected_one_closed</code> (net)</td>
+</tr>
+<tr>
+<td>T2</td>
+<td><code>server</code></td>
+<td><code>t2_arrival_order</code> (net)</td>
+</tr>
+<tr>
+<td>T3</td>
+<td><code>server</code>, <code>conn</code></td>
+<td><code>t3_slow_reader_closed_others_flow</code>, <code>t3_byte_bound</code> (net)</td>
+</tr>
+<tr>
+<td>T4</td>
+<td><code>conn</code></td>
+<td><code>d2_*</code>, <code>d3_*</code>, <code>d12_*</code>, <code>d14_*</code> (net)</td>
+</tr>
+<tr>
+<td>T5</td>
+<td><code>listener</code></td>
+<td><code>t5_unix_tcp_nodelay_runtime_listen</code> (net)</td>
+</tr>
+<tr>
+<td>T6</td>
+<td><code>peer</code></td>
+<td><code>t6_unix_identity</code>, <code>t6_tcp_ip</code> (net)</td>
+</tr>
+<tr>
+<td>T7</td>
+<td><code>server</code></td>
+<td><code>t7_stop_drains_and_reports</code> (net)</td>
+</tr>
+<tr>
+<td>C1, C2, V1</td>
+<td><code>handlers::subscribe</code>, <code>broker</code>, <code>outbound</code></td>
+<td><code>s5_2_*</code>, <code>s5_5_*</code> (core, M2)</td>
+</tr>
+<tr>
+<td>R1, R2, R3</td>
+<td><code>tree</code></td>
+<td><code>s5_3_*</code>, <code>tree_model</code> (core, M2)</td>
+</tr>
+<tr>
+<td>D1–D4</td>
+<td><code>dispatch</code></td>
+<td><code>s5_4_*</code>, <code>d1_*</code>, <code>d16_*</code> (core, M2)</td>
+</tr>
+<tr>
+<td>H1</td>
+<td><code>handlers::subscribe</code></td>
+<td><code>s5_2_*</code> (core, M2)</td>
+</tr>
+<tr>
+<td>H2</td>
+<td><code>handlers::discovery</code>, <code>reply</code></td>
+<td><code>s5_8_*</code>, <code>replay_discovery_full</code> (core)</td>
+</tr>
+<tr>
+<td>H3</td>
+<td><code>handlers::diag</code></td>
+<td><code>s5_9_*</code> (core)</td>
+</tr>
+<tr>
+<td>H4</td>
+<td><code>dispatch</code></td>
+<td><code>s5_6_hello_bounces</code> (core)</td>
+</tr>
+<tr>
+<td>N1–N3</td>
+<td><code>reserved</code></td>
+<td><code>n1_reserved_table</code>, <code>n2_reply_code</code>, <code>n3_shared_route_allowed</code> (core)</td>
+</tr>
+<tr>
+<td>A1, A4, A5</td>
+<td><code>alias</code>, <code>handlers::subscribe</code></td>
+<td><code>a1_*</code>, <code>a4_reattach_in_order</code>, <code>a5_skip_taken_name</code> (core)</td>
+</tr>
+<tr>
+<td>A2, A3, A6, A8</td>
+<td><code>alias</code>, <code>snapshot</code></td>
+<td><code>a2_persist_latest</code>, <code>a3_unwritable_starts_empty</code>, <code>a6_expiry</code>, <code>a8_other_boot</code> (core, bin)</td>
+</tr>
+<tr>
+<td>A7</td>
+<td><code>alias</code>, <code>handlers::subscribe</code></td>
+<td><code>a7_replay_restored_only</code>, <code>a4_restore_before_table_owner</code> (core)</td>
+</tr>
+<tr>
+<td>A9</td>
+<td><code>alias</code>, <code>broker</code></td>
+<td><code>a9_stopping_keeps_entries</code> (core)</td>
+</tr>
+<tr>
+<td>P1</td>
+<td><code>pidlock</code></td>
+<td><code>p1_second_instance_exit_12</code> (bin)</td>
+</tr>
+<tr>
+<td>P2</td>
+<td><code>cli</code>, <code>config</code></td>
+<td><code>p2_precedence</code> (bin)</td>
+</tr>
+<tr>
+<td>P3</td>
+<td><code>main</code></td>
+<td><code>p3_no_listener_exits</code> (bin)</td>
+</tr>
+<tr>
+<td>P4, P5</td>
+<td><code>main</code>, <code>signals</code></td>
+<td><code>p4_sigterm_cleans_up</code> (bin)</td>
+</tr>
+<tr>
+<td>P6</td>
+<td><code>logsink</code>, <code>traffic</code></td>
+<td><code>s5_10_*</code> (bin)</td>
+</tr>
+<tr>
+<td>P7</td>
+<td><code>rundir</code></td>
+<td><code>p7_rundir_created</code> (bin)</td>
+</tr>
+</tbody>
+</table>
+<p>End to end (container, PLAN M5): restart only the broker with a C provider left running and check its
+elements answer again (risk R-A).</p>
+<p>New rows for PLAN section 6, each with a README note: alias persistence (D18), reserved names (D19),
+owner replay of a restored alias (D20), no-listener exit (D21), client limit (D22), clean stop (D23);
+D6 changes and D5 needs rewording (part 3, section 11.1).</p>
+<h2 id="8-existing-m2-code">8. Existing M2 code</h2>
+<table>
+<thead>
+<tr>
+<th>File</th>
+<th>Verdict</th>
+<th>Change</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>api.rs</code></td>
+<td>keep, extend</td>
+<td>section 2</td>
+</tr>
+<tr>
+<td><code>broker.rs</code></td>
+<td>keep, extend</td>
+<td>expiry, alias close, persist, <code>with_restored</code></td>
+</tr>
+<tr>
+<td><code>ctx.rs</code></td>
+<td>keep, extend</td>
+<td>the new borrows of section 3.1</td>
+</tr>
+<tr>
+<td><code>state.rs</code></td>
+<td>keep, small change</td>
+<td><code>add_alias_named</code></td>
+</tr>
+<tr>
+<td><code>tree/</code></td>
+<td>keep, small change</td>
+<td><code>add_named</code>, <code>peek_name</code></td>
+</tr>
+<tr>
+<td><code>dispatch.rs</code></td>
+<td>keep, extend</td>
+<td>handler table; two tests that register the SUBSCRIBE topic now expect rejection and need a separate safe-walk test</td>
+</tr>
+<tr>
+<td><code>handlers/subscribe.rs</code></td>
+<td>keep, extend</td>
+<td>section 3.3</td>
+</tr>
+<tr>
+<td><code>outbound.rs</code></td>
+<td>keep</td>
+<td>only its test contexts</td>
+</tr>
+<tr>
+<td><code>limits.rs</code></td>
+<td>keep</td>
+<td>none</td>
+</tr>
+<tr>
+<td><code>cjson.rs</code></td>
+<td>keep</td>
+<td>part 3 may simplify it</td>
+</tr>
+<tr>
+<td><code>tests/</code></td>
+<td>keep</td>
+<td>replay is unaffected: no fixture registers a reserved name and replay restores nothing</td>
+</tr>
+</tbody>
+</table>
+<p>Test changes the steps must include: <code>Cred</code> literals gain <code>start_time</code>; the discovery stub test is
+replaced when the handlers land (M4); M4 also adds the replay sidecar and turns the six prefix
+fixtures into full replays.</p>
+<p>Nothing is thrown away. The C-shaped parts (route-list walking, the history-dependent tree rules) are
+behaviour a client can observe; part 3 decides whether any of them may go.</p>
+<h2 id="9-build-order">9. Build order</h2>
+<p>Each step is one or a few briefs, verified on the other engine.</p>
+<ol>
+<li>Core: <code>add_named</code>; <code>reserved</code>; the SUBSCRIBE check.</li>
+<li>Core: <code>api</code> types; <code>alias</code>; the SUBSCRIBE, <code>ctx</code> and <code>broker</code> wiring; chunked lists.</li>
+<li>Net: <code>server</code> and <code>conn</code> with stub cores (PLAN M3a), then <code>listener</code>, <code>peer</code>, <code>effects</code>.</li>
+<li>Bin: shell, snapshot, signals (PLAN M3b). First running broker.</li>
+<li>Core: discovery and <code>reply</code> (M4). Container interop (M5). TCP and config (M6). Diag and traffic
+   (M7). Hardening (M8).</li>
+</ol>
+<p>Steps 1–2 and step 3 touch different crates and can run in parallel once <code>api</code> is in.</p>
+<h2 id="10-open-items">10. Open items</h2>
+<table>
+<thead>
+<tr>
+<th>Item</th>
+<th>Proposed</th>
+<th>Decided by</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Error code for a reserved name</td>
+<td>1003 (protocol error): the only code a C client reports as an invalid name (rbus src/core/rbuscore.c:987-996, src/rbus/rbus.c:3215-3218)</td>
+<td>part 3</td>
+</tr>
+<tr>
+<td>Snapshot path and format</td>
+<td><code>/tmp/rbus-broker.aliases</code>, JSON v1</td>
+<td>part 3</td>
+</tr>
+<tr>
+<td>Write-queue byte limit; client limit</td>
+<td>16 MiB; 1024</td>
+<td>owner, then M8 measurements</td>
+</tr>
+<tr>
+<td>Exit code and time limit when no listener binds</td>
+<td>2; 180 s</td>
+<td>part 3</td>
+</tr>
+<tr>
+<td>TCP keepalive</td>
+<td>not in v1</td>
+<td>owner</td>
+</tr>
+</tbody>
+</table>
+<p>Assumptions to check while building: <code>rustix</code> exposes the boot-time clock safely; <code>/proc/&lt;pid&gt;/stat</code> of a peer is readable by the broker's user (a
+<code>hidepid</code> mount would turn recovery off); <code>peer_cred()</code> reports the pid on the target platforms.</p>
+</main>
+</div>
+</body>
+</html>

@@ -1,0 +1,1147 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>rbus: wire and behaviour contract</title>
+<style>
+:root {
+  --bg:#fbfaf7; --fg:#1f2328; --muted:#5b6470; --line:#dcd8cf; --card:#fff;
+  --accent:#9a3412; --accent-soft:#fdf0e6; --gap:#b42318; --gap-soft:#fdecea; --ok:#146c43; --ok-soft:#e6f4ec;
+  --code:#f3f1ec;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg:#17181a; --fg:#e6e3dc; --muted:#a09b90; --line:#33322e; --card:#1e1f21;
+    --accent:#f0a36b; --accent-soft:#2b2119; --gap:#f1998f; --gap-soft:#2c1a18; --ok:#7bd1a3; --ok-soft:#14261d; --code:#26272a; }
+}
+* { box-sizing:border-box; }
+body { margin:0; background:var(--bg); color:var(--fg);
+  font:16px/1.6 -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif; }
+.wrap { display:grid; grid-template-columns:290px minmax(0,1fr); gap:40px; max-width:1320px; margin:0 auto; padding:28px 24px 80px; }
+nav { position:sticky; top:16px; align-self:start; max-height:calc(100vh - 32px); overflow:auto;
+  border-right:1px solid var(--line); padding-right:16px; font-size:13.5px; }
+nav strong { display:block; margin-bottom:8px; color:var(--muted); text-transform:uppercase; letter-spacing:.06em; font-size:11.5px; }
+nav ul { list-style:none; margin:0; padding-left:0; }
+nav ul ul { padding-left:12px; border-left:1px solid var(--line); margin:2px 0 6px 4px; }
+nav li { margin:1px 0; }
+nav a { color:var(--fg); text-decoration:none; display:block; padding:1px 4px; border-radius:4px; }
+nav a:hover { background:var(--accent-soft); color:var(--accent); }
+main { min-width:0; }
+h1 { font-size:2rem; line-height:1.2; margin:.2em 0 .4em; }
+h2 { font-size:1.45rem; margin:2.2em 0 .6em; padding-bottom:.25em; border-bottom:2px solid var(--line); }
+h3 { font-size:1.12rem; margin:2em 0 .5em; padding:.45em .7em; background:var(--card);
+  border:1px solid var(--line); border-left:4px solid var(--accent); border-radius:6px; scroll-margin-top:12px; }
+h4 { font-size:1rem; margin:1.4em 0 .3em; color:var(--muted); }
+p, li { max-width:78ch; }
+a { color:var(--accent); }
+a.uc { text-decoration:none; font-weight:600; font-variant-numeric:tabular-nums; border-bottom:1px dotted var(--accent); }
+code { background:var(--code); padding:.08em .35em; border-radius:4px; font:0.9em ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+pre { background:var(--code); padding:12px 14px; border-radius:8px; overflow:auto; border:1px solid var(--line); }
+pre code { background:none; padding:0; }
+table { border-collapse:collapse; width:100%; margin:1em 0; font-size:14.5px; background:var(--card);
+  border:1px solid var(--line); border-radius:8px; display:block; overflow-x:auto; }
+th, td { border:1px solid var(--line); padding:6px 10px; text-align:left; vertical-align:top; }
+th { background:var(--accent-soft); font-weight:650; white-space:nowrap; }
+td code { white-space:nowrap; }
+ul, ol { padding-left:1.4em; }
+li > ul, li > ol { margin:.25em 0; }
+strong.gap { color:var(--gap); }
+.chk { font-size:.7rem; font-weight:700; letter-spacing:.04em; text-transform:uppercase; color:var(--ok);
+  background:var(--ok-soft); padding:2px 7px; border-radius:99px; vertical-align:middle; margin-left:6px; white-space:nowrap; }
+.banner { background:var(--accent-soft); border:1px solid var(--line); border-left:4px solid var(--accent);
+  padding:10px 14px; border-radius:6px; margin:0 0 1.2em; font-size:14.5px; }
+@media (max-width:900px) { .wrap { grid-template-columns:1fr; } nav { position:static; max-height:none; border-right:0;
+  border-bottom:1px solid var(--line); padding-bottom:12px; } }
+@media print { nav { display:none; } .wrap { display:block; } h3 { break-after:avoid; } body { background:#fff; color:#000; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+<nav><strong>Contents</strong><div class="toc">
+<ul>
+<li><a href="#1-what-unchanged-means">1. What "unchanged" means</a></li>
+<li><a href="#2-transport-and-framing">2. Transport and framing</a></li>
+<li><a href="#3-the-message-envelope">3. The message envelope</a></li>
+<li><a href="#4-operations">4. Operations</a><ul>
+<li><a href="#41-get-and-names">4.1 Get and names</a></li>
+<li><a href="#42-set">4.2 Set</a></li>
+<li><a href="#43-methods">4.3 Methods</a></li>
+<li><a href="#44-tables-and-legacy-callers">4.4 Tables and legacy callers</a></li>
+</ul>
+</li>
+<li><a href="#5-status-codes">5. Status codes</a></li>
+<li><a href="#6-names">6. Names</a></li>
+<li><a href="#7-subscriptions-and-events">7. Subscriptions and events</a></li>
+<li><a href="#8-the-brokers-topics">8. The broker's topics</a><ul>
+<li><a href="#81-what-rtrouted-rs-adds">8.1 What rtrouted-rs adds</a></li>
+</ul>
+</li>
+<li><a href="#9-client-behaviour-that-others-can-observe">9. Client behaviour that others can observe</a></li>
+<li><a href="#10-files-processes-and-limits">10. Files, processes and limits</a></li>
+<li><a href="#11-differences-from-c">11. Differences from C</a><ul>
+<li><a href="#111-broker">11.1 Broker</a></li>
+<li><a href="#112-client">11.2 Client</a></li>
+</ul>
+</li>
+<li><a href="#12-values-the-low-level-designs-marked-p3">12. Values the low-level designs marked [P3]</a></li>
+<li><a href="#13-acceptance-tests">13. Acceptance tests</a></li>
+<li><a href="#14-open-items">14. Open items</a></li>
+</ul>
+</div>
+</nav>
+<main>
+<div class="banner">Generated from <code>03-contract.md</code> by <code>build_html.py</code>. Edit the Markdown, not this page.</div>
+<h1 id="rbus-wire-and-behaviour-contract">rbus: wire and behaviour contract</h1>
+<p>Status: <strong>draft 3</strong>. Two external review rounds were run, which is the limit; the changes made for
+the second round have not been reviewed.
+Part 3 of the design-first work. It comes after the use cases (<code>01-use-cases.md</code>) and the component
+design (<code>02-component-design.md</code>), and it settles what the low-level designs (<code>04-broker-lld.md</code>,
+<code>05-client-lld.md</code>) left to it.</p>
+<p>Audience: agents and engineers. <code>03-contract.html</code> is generated from this file; edit only this file.</p>
+<h2 id="1-what-unchanged-means">1. What "unchanged" means</h2>
+<p>DD-0: the Rust broker and client work with <strong>unchanged C programs</strong>. <strong>Owner's rule: when in doubt,
+keep the C behaviour.</strong></p>
+<p>A behaviour is part of the contract when a deployed program can observe it: bytes on the socket, reply
+codes, ordering, timing a program depends on, and the files another program reads.</p>
+<p>Where sources disagree, the higher one wins:</p>
+<ol>
+<li>The C sources, rdkcentral/rbus at <code>4d7b2fd</code> (cited as <code>rbus &lt;path&gt;:&lt;line&gt;</code>).</li>
+<li>Recorded traffic from the C programs (the <code>rbus-wire</code> fixtures).</li>
+<li>The <code>rbus-wire</code> codec, for byte layouts. It is <code>crates/rbus-wire</code>.</li>
+<li><code>docs/PLAN.html</code> section 5, for broker behaviour.</li>
+<li>This document.</li>
+</ol>
+<p>Byte layouts that the codec encodes, and broker behaviour that PLAN section 5 specifies, are named
+here and not repeated. Where the codec is <strong>more tolerant or different than C</strong>, this document says
+what C does and C wins.</p>
+<p>"Must" below binds both Rust components unless one is named.</p>
+<h2 id="2-transport-and-framing">2. Transport and framing</h2>
+<table>
+<thead>
+<tr>
+<th>Item</th>
+<th>Contract</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Sockets</td>
+<td>Stream sockets: <code>unix://</code> (default <code>/tmp/rtrouted</code>) and <code>tcp://</code>.</td>
+</tr>
+<tr>
+<td>Header</td>
+<td>Marker <code>0xAAAA</code>, version 2, big-endian. Fixed part of 32 bytes, or 72 with five timestamps (<code>rbus-wire</code> <code>frame.rs</code>).</td>
+</tr>
+<tr>
+<td>Header topics</td>
+<td>Length-prefixed, at most 255 bytes, not necessarily UTF-8. C reads them as C strings, so a NUL ends one.</td>
+</tr>
+<tr>
+<td>Flags</td>
+<td>Request <code>0x01</code>, Response <code>0x02</code>, Undeliverable <code>0x04</code>, Tainted <code>0x08</code>, RawBinary <code>0x10</code>, Encrypted <code>0x20</code>.</td>
+</tr>
+<tr>
+<td><code>seq</code></td>
+<td>Chosen by the sender of a request; a response repeats it.</td>
+</tr>
+<tr>
+<td><code>control_data</code></td>
+<td>On delivery, the broker sets it to the receiver's route id. Receivers dispatch by it, not by topic.</td>
+</tr>
+<tr>
+<td>Route ids</td>
+<td>Inbox 1, advisory listener 2, component routes from 10000, kept across reconnects.</td>
+</tr>
+<tr>
+<td>Empty payload</td>
+<td><code>rtrouted-rs</code> forwards it like any other (D1). A client must <strong>never send one</strong>: the C broker stalls that connection.</td>
+</tr>
+<tr>
+<td>Bad frame</td>
+<td>The broker disconnects the sender (D2, D12, D14). A client drops the connection and reconnects.</td>
+</tr>
+<tr>
+<td>Encryption</td>
+<td>Not supported (UC-39).</td>
+</tr>
+</tbody>
+</table>
+<p>Every message a C program sends has these headers (rbus src/rtmessage/rtConnection.c:877, 983,
+1009, 1047-1051, 1089):</p>
+<table>
+<thead>
+<tr>
+<th>Message</th>
+<th>Flags</th>
+<th>Topic</th>
+<th><code>reply_topic</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Data-model request</td>
+<td><code>0x11</code></td>
+<td>destination name</td>
+<td>sender's inbox</td>
+</tr>
+<tr>
+<td>Data-model response</td>
+<td><code>0x12</code></td>
+<td>the request's <code>reply_topic</code></td>
+<td>the request's topic</td>
+</tr>
+<tr>
+<td>Event</td>
+<td><code>0x10</code></td>
+<td>listener's inbox</td>
+<td>provider's component name</td>
+</tr>
+<tr>
+<td>Raw publish</td>
+<td><code>0x10</code>; <code>0x11</code> when receipt is confirmed</td>
+<td>the topic</td>
+<td>empty; sender's when confirmed</td>
+</tr>
+<tr>
+<td>Route add or remove, discovery (JSON)</td>
+<td>no RawBinary; Request when a reply is wanted</td>
+<td>broker topic</td>
+<td>sender's inbox; empty when no reply is wanted</td>
+</tr>
+</tbody>
+</table>
+<h2 id="3-the-message-envelope">3. The message envelope</h2>
+<p>A data-model payload is a msgpack sequence: a positional <strong>body</strong> followed by a <strong>meta section</strong>
+(<code>rbus-wire</code> <code>message.rs</code>).</p>
+<table>
+<thead>
+<tr>
+<th>Message</th>
+<th>Meta section</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Request</td>
+<td>method name, <code>traceparent</code>, <code>tracestate</code></td>
+</tr>
+<tr>
+<td>Response</td>
+<td><code>METHOD_RESPONSE</code>, empty, empty</td>
+</tr>
+<tr>
+<td>Event</td>
+<td>event name, provider component name, 1, <code>traceparent</code>, <code>tracestate</code></td>
+</tr>
+</tbody>
+</table>
+<p>What a receiver requires, which is stricter than the codec:</p>
+<ul>
+<li><strong>A request</strong> must carry all three strings. A C provider answers one without them with status 9 and
+  runs no handler (rbus src/core/rbuscore.c:1134-1150). A Rust provider does the same.</li>
+<li><strong>An event</strong> must carry all five fields, or it is dropped (rbus src/core/rbuscore.c:1449-1466).</li>
+<li><strong>A response</strong> reader checks the method name only.</li>
+<li><strong>Strings</strong> need at least one encoded byte and a NUL (rbus src/core/rbuscore_message.c:181-207).
+  An <strong>empty string is valid</strong> and common: absent trace fields, unnamed objects, a missing row alias.
+  A field that is present but empty satisfies the rules above; a missing one does not.</li>
+<li><strong>String bytes are preserved.</strong> C does not require UTF-8, and rollback sends old values back. The
+  codec currently replaces invalid UTF-8 (<code>crates/rbus-wire</code> <code>value.rs</code>, <code>msgpack.rs</code>); it must keep
+  the bytes of string values and names before the data-model layer is built (05 section 10).</li>
+<li><strong>Trace context propagates.</strong> A handler runs with the trace fields of its request, and requests and
+  events it sends carry them. The Rust client library must do the same and let a program set them.</li>
+<li>Legacy CCSP events end the meta section with 0 instead of 1 and may omit trace fields; a Rust
+  consumer accepts what a C consumer accepts.</li>
+</ul>
+<h2 id="4-operations">4. Operations</h2>
+<p>Body layouts are the <code>rbus-wire</code> <code>body.rs</code> types named here. A provider dispatches on the method name
+(rbus src/rbus/rbus.c:2795-2868).</p>
+<table>
+<thead>
+<tr>
+<th>Method</th>
+<th>Sent to</th>
+<th>Request</th>
+<th>Response</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>METHOD_GETPARAMETERVALUES</code></td>
+<td>see 4.1</td>
+<td><code>GetRequest</code></td>
+<td><code>GetResponse</code></td>
+</tr>
+<tr>
+<td><code>METHOD_SETPARAMETERVALUES</code></td>
+<td>first element name of the owner's group</td>
+<td><code>SetRequest</code></td>
+<td><code>SetResponse</code></td>
+</tr>
+<tr>
+<td><code>METHOD_COMMIT</code></td>
+<td>element name</td>
+<td>session id, component, 1, <code>commit</code> string (rbus src/rbus/rbus.c:4004-4016)</td>
+<td>status, success from an rbus provider</td>
+</tr>
+<tr>
+<td><code>METHOD_GETPARAMETERNAMES</code></td>
+<td>see 4.1</td>
+<td><code>NamesRequest</code></td>
+<td><code>ElementNamesResponse</code> or <code>RowNamesResponse</code></td>
+</tr>
+<tr>
+<td><code>METHOD_ADDTBLROW</code></td>
+<td>table name ending <code>.</code></td>
+<td><code>AddRowRequest</code></td>
+<td><code>AddRowResponse</code></td>
+</tr>
+<tr>
+<td><code>METHOD_DELETETBLROW</code></td>
+<td>row name</td>
+<td><code>DeleteRowRequest</code></td>
+<td><code>StatusResponse</code></td>
+</tr>
+<tr>
+<td><code>METHOD_RPC</code></td>
+<td>method name</td>
+<td><code>RpcRequest</code></td>
+<td><code>RpcResponse</code></td>
+</tr>
+<tr>
+<td><code>METHOD_SUBSCRIBE</code>, <code>METHOD_UNSUBSCRIBE</code></td>
+<td>event name</td>
+<td><code>SubscribeRequest</code></td>
+<td><code>SubscribeResponse</code> (section 7)</td>
+</tr>
+<tr>
+<td><code>METHOD_GETPARAMETERATTRIBUTES</code></td>
+<td>element</td>
+<td>CCSP</td>
+<td>status success, nothing else</td>
+</tr>
+</tbody>
+</table>
+<p>A method a provider does not handle, including <code>METHOD_SETPARAMETERATTRIBUTES</code> and the two
+direct-connection names, is answered with the number 9 (rbus src/core/rbuscore.c:2349-2365). A frame
+without the Request flag gets no answer.</p>
+<h3 id="41-get-and-names">4.1 Get and names</h3>
+<ul>
+<li>A get of one element goes to the element name. The consumer requires the reply to repeat the
+  requested spelling exactly, so a provider answers with the name as asked, including an alias form
+  (rbus src/rbus/rbus.c:3423-3445).</li>
+<li>Several elements are grouped by owner; each group goes to its first name.</li>
+<li>A partial or wildcard query is the only name in its request. It goes to each destination discovery
+  returns; if a wildcard query finds none, to the owner found by name. Partial success returns what
+  arrived; a malformed reply discards everything (rbus src/rbus/rbus.c:3583-3775).</li>
+<li>Expansion leaves out <code>{i}</code> row templates, and a table with its own get handler is answered by that
+  handler.</li>
+<li>Element information is asked of each discovered component; row names are asked of the table. Depth
+  beyond 16 in either sign is refused by the consumer (rbus src/rbus/rbus.c:4742-4745).</li>
+<li>The requesting-component field does not reliably name the caller: a C multi-get puts the
+  destination's name there.</li>
+</ul>
+<h3 id="42-set">4.2 Set</h3>
+<table>
+<thead>
+<tr>
+<th>Case</th>
+<th>Reply</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Success</td>
+<td>status 0, a property count and that many old values (the count is sent even when 0)</td>
+</tr>
+<tr>
+<td>Setter fails</td>
+<td>the status and the failed name; earlier properties are restored if <code>rollback</code></td>
+</tr>
+<tr>
+<td>No setter</td>
+<td>not writable, with the failed name; C does <strong>not</strong> restore earlier properties here</td>
+</tr>
+<tr>
+<td>No such element</td>
+<td>element missing, with the failed name; no restore</td>
+</tr>
+<tr>
+<td>Count below 1</td>
+<td>invalid input, with the component name</td>
+</tr>
+<tr>
+<td>Component, property or <code>commit</code> unreadable</td>
+<td>the status alone, with no name</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li><code>commit</code> is true only when the string <strong>begins</strong> with <code>TRUE</code>, ignoring case. A request without it is
+  <strong>not</strong> committing: C reads the next string, which is the method name
+  (rbus src/rbus/rbus.c:1501-1556). The codec's default and whole-string compare must not be used.</li>
+<li>The setter's <code>commit</code> option is set only on the last property of a committing request.</li>
+<li>Restoring walks the saved values <strong>in their original order</strong> and calls each setter with the options
+  of the failed call, its <code>commit</code> included (rbus src/rbus/rbus.c:1596-1620).</li>
+<li>A consumer compensates earlier components only after a <strong>reply</strong> that reports failure, not after a
+  transport error (rbus src/rbus/rbus.c:4242-4305). A failed reply ends the whole set; a transport
+  error records it and <strong>continues with the next group</strong>.</li>
+</ul>
+<h3 id="43-methods">4.3 Methods</h3>
+<ul>
+<li>A reply carries the status and the output object, on failure too. Consumers require the object.</li>
+<li>A handler that fails without setting <code>error_code</code> gets <code>error_code</code> and <code>error_string</code> added; its own
+  values are kept (rbus src/rbus/rbus.c:2557-2576). A deferred reply adds them only when there is no
+  output object at all (rbus src/rbus/rbus.c:6124-6135).</li>
+<li>An unknown method name is "element missing"; an element with no handler is "invalid operation"; both
+  with those two fields.</li>
+<li>Method names are not required to end <code>()</code>. The session manager's are <code>req_new_s</code>, <code>get_curr_s</code> and
+  <code>end_of_s</code> (rbus src/session_manager/rbus_session_mgr.h:22-26), and its event is
+  <code>currentSessionIDSignal</code>. Session values are signed 32-bit integers.</li>
+</ul>
+<h3 id="44-tables-and-legacy-callers">4.4 Tables and legacy callers</h3>
+<p>A CCSP caller may omit the alias of add-row and the row/element mode of names (meaning elements).</p>
+<h2 id="5-status-codes">5. Status codes</h2>
+<p>Replies between components carry <code>rbusError_t</code> numbers:</p>
+<table>
+<thead>
+<tr>
+<th>Codes</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>0-4</td>
+<td>success, general error, invalid input, not initialised, out of resources</td>
+</tr>
+<tr>
+<td>5-8</td>
+<td>destination not found, not reachable, failed to respond, invalid response</td>
+</tr>
+<tr>
+<td>9-13</td>
+<td>invalid operation, event, handle; session exists; duplicate component name</td>
+</tr>
+<tr>
+<td>14-19</td>
+<td>duplicate element name, name missing, component missing, element missing, access denied, invalid context</td>
+</tr>
+<tr>
+<td>20-24</td>
+<td>timeout, asynchronous response, invalid method, no subscribers, subscription exists</td>
+</tr>
+<tr>
+<td>25-30</td>
+<td>invalid namespace, no direct connection, not writable, not readable, invalid parameter type, invalid value</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li>The same number can mean different things by layer. The core's own codes (<code>rbusCoreError_t</code>), mapped
+  by rbus src/rbus/rbus.c:139-215, are a different list. The 9 a provider's core writes for an
+  unhandled method is read by the caller's operation reader in that reader's code set.</li>
+<li><strong>Legacy CCSP codes are read per operation, as C reads them.</strong> A subscribe succeeds only on 0
+  (rbus src/core/rbuscore.c:711-728). A method reply converts only codes above 100
+  (rbus src/rbus/rbus.c:6002-6006). The codec's rule that 100 always means success must not be applied
+  to these two.</li>
+<li>The broker's replies use the <code>rtError</code> numbers: 0 success, 1 failure, 3 invalid argument, <strong>12
+  invalid expression</strong>, 1001 duplicate, 1003 protocol error.</li>
+<li>A request that comes back undeliverable is "destination not found" to the caller.</li>
+</ul>
+<h2 id="6-names">6. Names</h2>
+<ul>
+<li>A registered expression is printable ASCII, under 128 bytes, at most 32 tokens (PLAN 5.2, 5.3).
+  A stored name can be longer, because an instance number is replaced by <code>{i}</code>.</li>
+<li>The client library accepts names up to 255 bytes, as C does; the broker refuses to register 128 or
+  more.</li>
+<li>Matching is token by token. <code>{i}</code> table nodes match an instance number, <code>[alias]</code> or <code>*</code> in a query.
+  C's wider handling of names in braces is specified in PLAN 5.3 and kept.</li>
+<li>A registered <code>*</code> under no table does not match an ordinary name (G19); a <code>{i}</code> query can still
+  reach it through the brace fallback.</li>
+<li>A name ending <code>.</code> is a partial path. <code>()</code> for methods and <code>!</code> for events are <strong>conventions</strong>.</li>
+</ul>
+<h2 id="7-subscriptions-and-events">7. Subscriptions and events</h2>
+<table>
+<thead>
+<tr>
+<th>Item</th>
+<th>Contract</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Identity</td>
+<td>listener inbox, component id, event name, filter, interval, duration, raw flag. An unsubscribe repeats them.</td>
+</tr>
+<tr>
+<td>Request</td>
+<td>Sent to the event name. Options travel as a nested message and are echoed in every event.</td>
+</tr>
+<tr>
+<td>Provider order</td>
+<td>The subscribe hook runs first, then the duplicate check (rbus src/rbus/rbus.c:1097-1167).</td>
+</tr>
+<tr>
+<td>Results</td>
+<td>A table named without its trailing <code>.</code>: 10, before the hook. A repeat: 24. An unsubscribe that matches nothing: 2.</td>
+</tr>
+<tr>
+<td>Ids</td>
+<td>From 3.</td>
+</tr>
+<tr>
+<td>Reply</td>
+<td>status; if an initial value was asked for, a flag and, when set, the event; then the id. A refusal may also end with an id, which is ignored.</td>
+</tr>
+<tr>
+<td>Consumer</td>
+<td>A subscription already held locally: 24, synchronous or not. Only a 24 <strong>from the provider</strong> to a synchronous subscribe counts as success (rbus src/rbus/rbus.c:4962-5012, 5136-5160).</td>
+</tr>
+<tr>
+<td>Unsubscribe</td>
+<td>The raw listener is removed first. If the provider is not found, the subscription stays "dirty" and is unsubscribed when its next event arrives; after any other outcome it is removed.</td>
+</tr>
+<tr>
+<td>Delivery</td>
+<td><code>reply_topic</code> = provider's component name. Meta carries the name <strong>as subscribed</strong>; the body the instance name.</td>
+</tr>
+<tr>
+<td>Event kinds</td>
+<td>0 created, 1 deleted, 2 value changed, 3 general, 4 initial value, 5 interval, 6 duration complete.</td>
+</tr>
+</tbody>
+</table>
+<table>
+<thead>
+<tr>
+<th>Event</th>
+<th>Body</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Created; deleted</td>
+<td><code>rowName</code>, <code>instNum</code>, <code>alias</code>; <code>rowName</code></td>
+</tr>
+<tr>
+<td>Value change</td>
+<td><code>value</code>, <code>oldValue</code>, <code>by</code> (the component whose set made the change, as C attributes it)</td>
+</tr>
+<tr>
+<td>Initial value, element</td>
+<td><code>initialValue</code></td>
+</tr>
+<tr>
+<td>Initial value, table</td>
+<td><code>numberOfEntries</code> and <code>path&lt;instance&gt;</code> for each row</td>
+</tr>
+<tr>
+<td>Initial value, wildcard</td>
+<td>named by the subscribed expression; <code>numberOfEntries</code> and the named properties</td>
+</tr>
+<tr>
+<td>Interval, wildcard</td>
+<td>the same shape; named by the subscribed expression</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li><strong>Value change</strong> is polled every 2 s (G12: the code, not the documentation). With a filter, it is
+  sent only when the filter's result changes, with a boolean <code>filter</code>.</li>
+<li><strong>Interval</strong> applies to auto-published properties and never to names ending <code>.</code>. A failed read sends
+  nothing and does not count. With a duration, the firing after <code>duration / interval</code> successful ones
+  is "duration complete", and both sides drop the subscription. So a duration below the interval
+  completes at the first firing. Interval events carry the filter and do not test it.</li>
+<li><strong>Comparison.</strong> Numbers compare by value across types, as <code>double</code>; any two different date-times
+  compare equal. The codec's own comparison and filter matching do not do this, so they are not used.</li>
+<li><strong>Raw data</strong> is for events only. Publishing for a missing element gives 17, with no subscriptions
+  23. The payload goes once to <code>rawdata.&lt;event name&gt;</code>. The consumer's
+  listener uses the subscription id as its route id in C. Because the broker limits a registered name
+  to 127 bytes, an event name over 119 cannot be received raw.</li>
+<li><strong>Consumer retry</strong> on "destination not found": 1 s doubling to 60 s, within 10 minutes (UC-26).</li>
+</ul>
+<p><strong>C's broken reply.</strong> When the initial-value read fails, a C provider sends the id with no flag
+(rbus src/rbus/rbus.c:2749-2790). A C consumer then reads the id as the flag
+(rbus src/rbus/rbus.c:5105-5111). A Rust provider sends flag 0 and the id (difference C5). A Rust
+consumer: when the status is 0, an initial value was asked for, and exactly one integer remains, that
+integer is the id and there is no initial value. The codec's <code>decode_for</code> alone does not do this.</p>
+<p><strong>Raw topics</strong> (UC-40 to UC-42) do not use the envelope. When receipt is asked for, the receiver
+answers one zero byte <strong>before</strong> running the application's handler, with a 2 s limit
+(rbus src/rbus/rbus_message.c:58-99).</p>
+<h2 id="8-the-brokers-topics">8. The broker's topics</h2>
+<p>PLAN sections 5.2 to 5.10 specify these and are part of this contract. Recorded traffic settles any
+conflict inside PLAN.</p>
+<table>
+<thead>
+<tr>
+<th>Topic</th>
+<th>Use</th>
+<th>PLAN</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>_RTROUTED.INBOX.SUBSCRIBE</code></td>
+<td>add, alias, remove a route</td>
+<td>5.2</td>
+</tr>
+<tr>
+<td><code>_RTROUTED.ADVISORY</code></td>
+<td>connect and disconnect notices</td>
+<td>5.5</td>
+</tr>
+<tr>
+<td><code>_registered_components</code>, <code>_RTROUTED.INBOX.QUERY</code>, <code>_enumerate_elements</code>, <code>_trace_origin_object</code></td>
+<td>discovery</td>
+<td>5.8</td>
+</tr>
+<tr>
+<td><code>_RTROUTED.INBOX.DIAG</code></td>
+<td>diagnostics; never replies</td>
+<td>5.9</td>
+</tr>
+</tbody>
+</table>
+<p>Points a client depends on:</p>
+<ul>
+<li>A request no route matches comes back <strong>empty</strong>, flagged Response and Undeliverable (UC-15).</li>
+<li>Bad input differs per topic (rbus src/rtmessage/rtrouted.c:984-1238):</li>
+</ul>
+<table>
+<thead>
+<tr>
+<th>Topic</th>
+<th>Unparsable JSON</th>
+<th>Missing or unusable field</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>_registered_components</code></td>
+<td>answered; the payload is not read</td>
+<td>answered</td>
+</tr>
+<tr>
+<td><code>_RTROUTED.INBOX.QUERY</code></td>
+<td>no reply</td>
+<td><code>result: 1</code></td>
+</tr>
+<tr>
+<td><code>_enumerate_elements</code></td>
+<td>no reply</td>
+<td>no reply</td>
+</tr>
+<tr>
+<td><code>_trace_origin_object</code></td>
+<td>PLAN 5.8</td>
+<td><code>result: 1</code></td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li>A traced name whose lookup finds nothing adds only a <code>count</code>. The <code>items</code> array appears at the first
+  successful addition, so a miss followed by a hit gives <code>result, count, count, items</code>.</li>
+<li><code>_enumerate_elements</code> uses the first route with exactly that expression.</li>
+<li><code>_enumerate_elements</code> and <code>_registered_components</code> replies have no <code>result</code> (G10).</li>
+<li>A batched <code>_trace_origin_object</code> reply repeats the <code>count</code> key and cannot be split reliably.</li>
+</ul>
+<h3 id="81-what-rtrouted-rs-adds">8.1 What <code>rtrouted-rs</code> adds</h3>
+<ul>
+<li><strong>Reserved names (N1, N2).</strong> Registering a name under <code>_RTROUTED.</code> (other than
+  <code>_RTROUTED.ADVISORY</code>) or one of the discovery topics, by the rules of 04 section 3.4, is refused with
+  <strong>1003</strong>, which a C provider reports as an invalid namespace
+  (rbus src/core/rbuscore.c:987-996, src/rbus/rbus.c:3215-3218). So no client can register
+  <code>_RTROUTED.INBOX.HELLO</code>, and a HELLO always bounces.</li>
+<li><strong>Alias restore (A1-A9).</strong> After a broker restart, a client that registers the same component route
+  within 10 minutes gets its element aliases back, <strong>provided</strong> its inbox, expression, route id and
+  peer identity match one owner only, the names are still free and unreserved, and the saved file was
+  written and is from this boot.</li>
+<li><strong>Re-registration (A7).</strong> The owner registering a restored alias again gets 0, not 1001.</li>
+</ul>
+<h2 id="9-client-behaviour-that-others-can-observe">9. Client behaviour that others can observe</h2>
+<table>
+<thead>
+<tr>
+<th>Item</th>
+<th>Contract</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Inbox</td>
+<td><code>rbus.&lt;program&gt;.INBOX.&lt;pid&gt;</code>. The last token is the pid: a C provider reads it.</td>
+</tr>
+<tr>
+<td>Marker file</td>
+<td><code>/tmp/.rbus/&lt;pid&gt;_&lt;component id&gt;</code> from open to close. C providers drop cached subscribers without one.</td>
+</tr>
+<tr>
+<td>Reconnect</td>
+<td>The reader retries every 5 s and registers the listeners again.</td>
+</tr>
+<tr>
+<td>Requests and a lost connection</td>
+<td><strong>Re-sent only if the send itself failed</strong>, with a new sequence number. A request already sent is never sent again: its caller waits for the reply and ends with an error, normally timeout (rbus src/rtmessage/rtConnection.c:1076-1102, 1176-1199).</td>
+</tr>
+<tr>
+<td>Timeouts</td>
+<td>get 15 s, set 15 s, multi-set 60 s, wildcard get 120 s, discovery 1 s, registration 6 s; the <code>/tmp/rbus_&lt;program&gt;_timeout_*</code> files override (05 section 5.3).</td>
+</tr>
+<tr>
+<td>Provider queue</td>
+<td>One handler at a time per process; a request arriving when more than 25 wait is dropped without a reply.</td>
+</tr>
+<tr>
+<td>Process limits</td>
+<td>16 components; 128 listeners on the connection (rbus src/rbus/rbus_handle.h:46, src/rtmessage/rtConnection.c:65).</td>
+</tr>
+<tr>
+<td>Rows</td>
+<td>The provider assigns instance numbers; rows are not registered with the broker.</td>
+</tr>
+<tr>
+<td>Sessions</td>
+<td>One global session in the session manager (G8), used as it is.</td>
+</tr>
+</tbody>
+</table>
+<h2 id="10-files-processes-and-limits">10. Files, processes and limits</h2>
+<table>
+<thead>
+<tr>
+<th>Item</th>
+<th>Contract</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>/tmp/rtrouted.pid</code></td>
+<td>Broker lock; a second broker exits 12; if the file cannot be opened the broker prints it and exits 0, as C does (rbus src/rtmessage/rtrouted.c:1940-1953).</td>
+</tr>
+<tr>
+<td><code>/tmp/.rbus/</code></td>
+<td>Created by the broker, mode 0755.</td>
+</tr>
+<tr>
+<td>Unix socket</td>
+<td>Mode 0666; removed on a clean stop.</td>
+</tr>
+<tr>
+<td><code>/etc/rtrouted.conf</code>, <code>/etc/rbus_client.conf</code>, <code>/nvram/rtrouted_traffic_monitor</code></td>
+<td>Read as C reads them.</td>
+</tr>
+<tr>
+<td><code>/nvram/rbus_disable</code></td>
+<td>Honoured only by C builds with <code>RBUS_SUPPORT_DISABLING</code>; the Rust client honours it.</td>
+</tr>
+<tr>
+<td><code>/tmp/rtrouted_traffic_monitor</code></td>
+<td>One record per forwarded frame, unless dropped under load (D9); format per PLAN 5.10.</td>
+</tr>
+<tr>
+<td><code>/tmp/rbus_subs_&lt;component&gt;</code></td>
+<td><strong>C's format and load test</strong> (05 section 7).</td>
+</tr>
+<tr>
+<td><code>/tmp/rbus-broker.aliases</code></td>
+<td>New, private to <code>rtrouted-rs</code>: JSON version 1, mode 0600, owned by the broker's user, at most 32 MiB, valid within one boot (04 section 5.3).</td>
+</tr>
+<tr>
+<td>Stop</td>
+<td>On TERM, INT or the diag <code>shutdown</code> command: drain for at most 1 s, deliver one close per connection, save, remove files, exit 0. Frames not yet dispatched are not.</td>
+</tr>
+<tr>
+<td>Listeners</td>
+<td>A unix bind is tried once. TCP: the first listener and runtime ones are tried 18 times, 10 s apart; later startup listeners retry for ever. If <strong>no</strong> listener is bound after 180 s, or all have failed, <strong>exit 2</strong>.</td>
+</tr>
+</tbody>
+</table>
+<table>
+<thead>
+<tr>
+<th>Limit</th>
+<th>Value</th>
+<th>C</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Frame payload</td>
+<td>8 MiB</td>
+<td>unbounded</td>
+</tr>
+<tr>
+<td>Header</td>
+<td>582 bytes</td>
+<td>read buffer size</td>
+</tr>
+<tr>
+<td>Broker write queue per client</td>
+<td>256 frames or 16 MiB, but one frame always fits an empty queue; then the client is closed</td>
+<td>writes block</td>
+</tr>
+<tr>
+<td>Clients</td>
+<td>1024, configurable; over it, accept and close</td>
+<td>descriptors below <code>FD_SETSIZE</code></td>
+</tr>
+<tr>
+<td>Decoder nesting and items (client)</td>
+<td>64 deep, 100 000 items</td>
+<td>unbounded</td>
+</tr>
+<tr>
+<td>TCP keepalive</td>
+<td>none</td>
+<td>none</td>
+</tr>
+</tbody>
+</table>
+<p>The queue and client numbers are <strong>provisional</strong>: they ship as defaults and may change after
+measurement (broker milestone M8).</p>
+<h2 id="11-differences-from-c">11. Differences from C</h2>
+<p>This is the whole list. Anything else that differs is a defect.</p>
+<h3 id="111-broker">11.1 Broker</h3>
+<p>D1-D17 are in PLAN section 6, with their reasons (D13 is withdrawn). This part changes one and adds
+D18-D23; each needs a PLAN row, a README note and a test before it is implemented.</p>
+<table>
+<thead>
+<tr>
+<th>ID</th>
+<th>C</th>
+<th><code>rtrouted-rs</code></th>
+<th>Why</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>D6 (changed)</td>
+<td><code>-r</code> adds a <code>&gt;</code> route that only <code>_registered_components</code> shows</td>
+<td><code>-r</code> enables the traffic monitor <strong>and</strong> <code>_registered_components</code> lists <code>&gt;</code></td>
+<td>keeps what is visible</td>
+</tr>
+<tr>
+<td>D18</td>
+<td>element routes lost at restart</td>
+<td>aliases persisted and restored</td>
+<td>G1</td>
+</tr>
+<tr>
+<td>D19</td>
+<td>any name can be registered</td>
+<td>reserved names refused</td>
+<td>G3</td>
+</tr>
+<tr>
+<td>D20</td>
+<td>a repeated alias is a duplicate</td>
+<td>accepted once for a restored alias</td>
+<td>a provider re-registering</td>
+</tr>
+<tr>
+<td>D21</td>
+<td>runs with no listener</td>
+<td>exits 2</td>
+<td>G7</td>
+</tr>
+<tr>
+<td>D22</td>
+<td>the client limit is the descriptor range</td>
+<td>a configurable limit, default 1024, same accept-and-close (D5's "no fd limit" needs rewording)</td>
+<td>G13</td>
+</tr>
+<tr>
+<td>D23</td>
+<td>socket files left at stop; no signal handling; finishes its current pass at stop</td>
+<td>clean stop on signals; frames not yet dispatched are dropped</td>
+<td>G5</td>
+</tr>
+</tbody>
+</table>
+<h3 id="112-client">11.2 Client</h3>
+<table>
+<thead>
+<tr>
+<th>ID</th>
+<th>C</th>
+<th>Rust client</th>
+<th>Why</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>C1</td>
+<td>a crashed subscriber is never removed</td>
+<td>removed after the broker confirms twice that its inbox is gone</td>
+<td>UC-25 (G2)</td>
+</tr>
+<tr>
+<td>C2</td>
+<td>event callbacks queue with requests</td>
+<td>events buffered per subscription; an overflow is reported to the reader</td>
+<td>stream API</td>
+</tr>
+<tr>
+<td>C3</td>
+<td>a handler crash ends the process</td>
+<td>a panic fails that request</td>
+<td>one bad request need not stop the provider</td>
+</tr>
+<tr>
+<td>C4</td>
+<td>decoders are unbounded</td>
+<td>limits of section 10</td>
+<td>hostile input</td>
+</tr>
+<tr>
+<td>C5</td>
+<td>failed initial value: id without flag</td>
+<td>flag 0, then id</td>
+<td>C consumers misread C's reply</td>
+</tr>
+<tr>
+<td>C6</td>
+<td>raw listener route id = subscription id</td>
+<td>ids from its own counter</td>
+<td>C's ids can collide across providers and turn a route into an alias; only the broker sees them</td>
+</tr>
+<tr>
+<td>C7</td>
+<td>listener registrations are sent without asking a reply</td>
+<td>every registration asks for one</td>
+<td>a refused name is reported</td>
+</tr>
+<tr>
+<td>C8</td>
+<td>reconnect restores listeners, not aliases</td>
+<td>restores aliases too</td>
+<td>G1</td>
+</tr>
+<tr>
+<td>C9</td>
+<td>ownership queries are batched</td>
+<td>one name per request</td>
+<td>batched replies cannot be split</td>
+</tr>
+<tr>
+<td>C10</td>
+<td><code>&lt;program&gt;</code> is used as is in the inbox</td>
+<td>made safe for a name; <code>-&lt;n&gt;</code> for a second link</td>
+<td>the pid stays last</td>
+</tr>
+</tbody>
+</table>
+<p>A raw-topic <code>add_alias</code> of <code>_RTROUTED.ADVISORY</code> is refused by the client; C has no call that does it.</p>
+<h2 id="12-values-the-low-level-designs-marked-p3">12. Values the low-level designs marked [P3]</h2>
+<table>
+<thead>
+<tr>
+<th>Value</th>
+<th>Settled</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Reserved-name error code</td>
+<td>1003</td>
+</tr>
+<tr>
+<td>Snapshot path, format, size</td>
+<td>section 10</td>
+</tr>
+<tr>
+<td>Write-queue and client limits</td>
+<td>section 10, provisional</td>
+</tr>
+<tr>
+<td>Exit code and time when nothing binds</td>
+<td>2; 180 s</td>
+</tr>
+<tr>
+<td><code>-r</code> and <code>&gt;</code></td>
+<td>D6 (changed)</td>
+</tr>
+<tr>
+<td>Dead-subscriber probe</td>
+<td>60 s after suspicion and 60 s later</td>
+</tr>
+</tbody>
+</table>
+<p>Also settled from part 2 section 9: the C-shaped request reader, warning throttle and integer
+conversions <strong>stay</strong>, by the owner's rule. Log lines: the broker writes the messages PLAN 5.2 lists;
+no program in part 1 section 11.5 was found to read them.</p>
+<h2 id="13-acceptance-tests">13. Acceptance tests</h2>
+<p>Existing coverage stays: the codec's fixtures and property tests (in <code>crates/rbus-wire</code>), the
+PLAN section 5 rule tests, and replay of recorded traffic with <code>Connected</code> and <code>Closed</code> as <code>CLAUDE.md</code>
+says and timestamps masked in <code>*_rt.jsonl</code> (PLAN 7.3). Codec round trips do not prove C behaviour
+where C differs, so each row below has its own test.</p>
+<table>
+<thead>
+<tr>
+<th>Test</th>
+<th>Given</th>
+<th>Expected</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>ct_header_flags</code></td>
+<td>each message of section 2</td>
+<td>flags and reply topic as the table</td>
+</tr>
+<tr>
+<td><code>ct_meta_missing</code></td>
+<td>request without trace fields; event without them</td>
+<td>status 9, no handler; event dropped</td>
+</tr>
+<tr>
+<td><code>ct_trace_propagates</code></td>
+<td>handler calls another element</td>
+<td>same trace fields on the outgoing request</td>
+</tr>
+<tr>
+<td><code>ct_commit_string</code></td>
+<td>absent, <code>true</code>, <code>TRUEX</code>, <code>FALSE</code></td>
+<td>false, true, true, false</td>
+</tr>
+<tr>
+<td><code>ct_set_failures</code></td>
+<td>each row of 4.2 after one successful write</td>
+<td>the reply shown, and restored or not as shown</td>
+</tr>
+<tr>
+<td><code>ct_rpc_errors</code></td>
+<td>failing handler with and without its own <code>error_code</code>; deferred reply without output</td>
+<td>as 4.3</td>
+</tr>
+<tr>
+<td><code>ct_session_names</code></td>
+<td>Rust consumer against the C session manager</td>
+<td>create and end work</td>
+</tr>
+<tr>
+<td><code>ct_get_exact_name</code></td>
+<td>get through an alias form</td>
+<td>reply repeats the asked spelling</td>
+</tr>
+<tr>
+<td><code>ct_legacy_status</code></td>
+<td>subscribe reply 100; method reply 100 and 191</td>
+<td>failure; unconverted; timeout</td>
+</tr>
+<tr>
+<td><code>ct_subscribe_codes</code></td>
+<td>repeat subscribe; unmatched unsubscribe</td>
+<td>24; 2</td>
+</tr>
+<tr>
+<td><code>ct_initial_unreadable</code></td>
+<td>C provider with a failing getter; Rust provider likewise</td>
+<td>Rust consumer gets the id; C consumer gets the id from the Rust provider</td>
+</tr>
+<tr>
+<td><code>ct_interval_duration</code></td>
+<td>duration below the interval; a failing read</td>
+<td>one "duration complete"; failed read not counted</td>
+</tr>
+<tr>
+<td><code>ct_no_resend</code></td>
+<td>counted method, connection cut after sending</td>
+<td>counter 1, caller times out</td>
+</tr>
+<tr>
+<td><code>ct_resend_unsent</code></td>
+<td>send fails because the socket is closed</td>
+<td>delivered once after reconnect</td>
+</tr>
+<tr>
+<td><code>ct_alias_long</code></td>
+<td>127-byte alias stored longer, one stored past 512 bytes, plus another owner; restart</td>
+<td>all but the over-long one recovered; it is logged</td>
+</tr>
+<tr>
+<td><code>ct_empty_strings</code></td>
+<td>empty trace fields, row alias and object name</td>
+<td>accepted</td>
+</tr>
+<tr>
+<td><code>ct_string_bytes</code></td>
+<td>old value containing <code>0xff</code>, then a later failure</td>
+<td>restored byte for byte</td>
+</tr>
+<tr>
+<td><code>ct_set_transport</code></td>
+<td>three groups, transport error in the second</td>
+<td>third group still set; no compensation for it</td>
+</tr>
+<tr>
+<td><code>ct_set_last_fails</code></td>
+<td>committing set whose last setter fails</td>
+<td>earlier values restored in order, <code>commit</code> true</td>
+</tr>
+<tr>
+<td><code>ct_discovery_bad_input</code></td>
+<td>each topic of section 8 with both kinds of bad input; trace with a miss first</td>
+<td>as that table; <code>result, count, count, items</code></td>
+</tr>
+<tr>
+<td><code>ct_literal_star</code></td>
+<td>listener <code>A.*.C</code>; a frame for <code>A.B.C</code></td>
+<td>not delivered</td>
+</tr>
+<tr>
+<td><code>ct_sub_cache</code></td>
+<td>cache written by C read by Rust, and the reverse</td>
+<td>same subscriptions restored</td>
+</tr>
+<tr>
+<td><code>ct_restarts</code> (container)</td>
+<td>provider restart; broker restart; C and Rust on both sides</td>
+<td>subscriptions and elements answer again</td>
+</tr>
+<tr>
+<td>one per D and C row</td>
+<td>the case in section 11</td>
+<td>the Rust behaviour</td>
+</tr>
+</tbody>
+</table>
+<h2 id="14-open-items">14. Open items</h2>
+<table>
+<thead>
+<tr>
+<th>Item</th>
+<th>State</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Second review, smaller notes to check while implementing: how long trace context lives and its 511-byte limit; the access bits of names; a deferred method reply with no output; the session signal being published for refused calls; the interval counter when publishing fails; the narrower C retry condition; the traffic-record byte format</td>
+<td>not yet checked against the code</td>
+</tr>
+<tr>
+<td>Direct mode</td>
+<td>Out of scope: at <code>4d7b2fd</code> only the names <code>METHOD_OPENDIRECT_CONN</code> and <code>METHOD_CLOSEDIRECT_CONN</code> are defined (rbus src/core/rbuscore_types.h:77-78); nothing sends or handles them.</td>
+</tr>
+<tr>
+<td>A health check for supervisors (G9)</td>
+<td>deferred</td>
+</tr>
+<tr>
+<td>Which <code>rtrouted</code> options deployments pass (G13)</td>
+<td>needs the target platforms' units</td>
+</tr>
+<tr>
+<td>Raw-topic use in deployments (part 1, question 7)</td>
+<td>unknown; supported either way</td>
+</tr>
+<tr>
+<td>Target build flags (<code>RBUS_SUPPORT_DISABLING</code>, <code>MSG_ROUNDTRIP_TIME</code>)</td>
+<td>needs the target platforms' builds</td>
+</tr>
+</tbody>
+</table>
+</main>
+</div>
+</body>
+</html>

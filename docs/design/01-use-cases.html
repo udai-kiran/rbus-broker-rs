@@ -451,7 +451,7 @@ elements, types, tables and events is a convention between the layers above it.<
   2. [rbus] For each element, build a local tree node with its handlers.
   3. [rbuscore] Send <code>{add:1, topic:&lt;element name&gt;, route_id:&lt;the component's route id&gt;}</code> to the broker as a request, with a 6 s timeout. This is an <strong>alias</strong>: a second topic mapped to the same route.
   4. [broker] Add the topic to the routing tree. Reject a duplicate (error code) unless the topic is <code>_RTROUTED.ADVISORY</code>. Reply <code>{result:&lt;code&gt;}</code>.
-  5. [rbus] Map broker errors: duplicate → <code>RBUS_ERROR_ELEMENT_NAME_DUPLICATE</code>; invalid expression → <code>RBUS_ERROR_INVALID_NAMESPACE</code>.
+  5. [rbus] Map broker errors: protocol error (1003) → <code>RBUS_ERROR_INVALID_NAMESPACE</code>; a duplicate <strong>and every other code</strong> → <code>RBUS_ERROR_ELEMENT_NAME_DUPLICATE</code>.
   6. [rbus] Rebind any cached subscriptions that match the new element.</li>
 <li><strong>Failure paths:</strong> the call is <strong>all or nothing</strong>. If any element fails, every element already registered in the call is unregistered.</li>
 <li><strong>Postconditions:</strong> the routing tree maps each element name to the provider's route. A consumer's request to that name now reaches the provider.</li>
