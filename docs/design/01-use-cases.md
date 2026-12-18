@@ -628,9 +628,10 @@ they exercise the broker's routing rules most directly.
   4. [broker] Route by the tree to each matching listener.
   5. [listener, rbus] If the frame is a request, the library answers with a fixed one-byte `0` **before** it calls the application's handler. The application cannot reply itself.
 - **Failure paths:** no listener → bounce (UC-15) → `RBUS_ERROR_DESTINATION_NOT_FOUND`; no reply in 2 s → timeout.
+- **Public use:** `rbusEvent_SubscribeRawData` and `rbusEvent_SubscribeExRawData` listen on `rawdata.<eventName>` through this same call (rbus src/rbus/rbus.c:5250-5256, 5524-5528; include/rbus.h:1527).
 - **Broker's part:** ordinary routing and bounce. It sees arbitrary topics and arbitrary binary payloads.
 - **Observed gaps:**
-  - The API is declared only in `src/rbus/rbus_message.h`, which is not installed. The two sample programs `#include <rbus.h>`, which has no such declarations, are not built, and the unit test for it is omitted from the build. Whether any deployment uses it is unknown.
+  - The API is declared only in `src/rbus/rbus_message.h`, which is not installed. The two sample programs `#include <rbus.h>`, which has no such declarations, are not built, and the unit test for it is omitted from the build. Whether any deployment calls it directly is unknown.
   - Which reply the sender sees when several listeners match was not traced.
 - **Evidence:** rbus src/rbus/rbus_message.h:42-151; src/rbus/rbus_message.c:58-101, 120-141, 230-255; src/rbus/CMakeLists.txt:57; sampleapps/message/rbusMessageListener.c:45-59; sampleapps/message/rbusMessageSender.c:33-63; unittests/CMakeLists.txt:80-105.
 
@@ -774,14 +775,14 @@ decides which a client may depend on.
 | G8 | One global session with no timeout. | UC-12 | A crashed holder blocks sessions. |
 | G9 | Diag commands have no reply, and the `HELLO` handler is unreachable because its topic is never registered. | UC-34, UC-03, UC-04 | A caller cannot confirm a diag effect. |
 | G10 | Two of four discovery replies lack `result`. | Group F | Client must special-case. |
-| G11 | The subscription cache is in `/tmp` and keyed by pid. | UC-24 | Lost on reboot; a reused pid can look alive. |
+| G11 | The subscription cache is in `/tmp`, in a file named by component; whether a subscriber is alive is judged by its pid. | UC-24 | Lost on reboot; a reused pid can look alive. |
 | G12 | The documented value-change period differs from the code. | UC-21 | Consumers may expect the wrong rate. |
 | G13 | `-d` and `-r` behave differently from their help text (-d: src/rtmessage/rtrouted.c:176, 2014-2016; -r: help at 178, but the route is never added to the tree and its handler writes the traffic-monitor file, 625, 2026-2033); the client limit is not enforced (src/rtmessage/rtrouteBase.h:15); the listener array can overflow (rtrouted.c:2012). | UC-01 | Operator surprise. |
 | G14 | A frame with an empty payload is never dispatched; that client's stream appears to stall. After the header is read with no payload bytes remaining, the early return at src/rtmessage/rtrouted.c:1663 runs before the switch that dispatches (1789), and the dispatch case is reached only after a `recv`. | Wire level | The Rust broker already diverges (D1). |
 | G15 | Removing a route that was added more than once to `_RTROUTED.ADVISORY` drops one entry and leaves the rest pointing at a freed route. | UC-05, UC-07 | Memory-safety defect (D15; src/rtmessage/rtRoutingTree.c:384). |
 | G16 | Dispatch walks a route list that a SUBSCRIBE handler can change, and can follow recycled list items. | UC-05 | Memory-safety defect (D16; src/rtmessage/rtRoutingTree.c:107-112, 382-389). |
 | G17 | A truncated request body is parsed from a read buffer that is not cleared, so bytes of an earlier frame can complete it. | Wire level | Behaviour depends on earlier traffic (D17; src/rtmessage/rtMessage.c:107-127, src/rtmessage/rtrouted.c:1613-1619, 1785-1804). |
-| G18 | The `rbusMessage_*` pub/sub API is not in the installed header, its samples are not built and its unit test is not built (src/rbus/rbus_message.h; src/rbus/CMakeLists.txt:57; sampleapps/CMakeLists.txt; unittests/CMakeLists.txt:80-105). | UC-40 | Unknown whether anyone uses it; decides whether it is in the v1 contract. |
+| G18 | The `rbusMessage_*` pub/sub header is not installed, its samples are not built and its unit test is not built (src/rbus/rbus_message.h; src/rbus/CMakeLists.txt:57; sampleapps/CMakeLists.txt; unittests/CMakeLists.txt:80-105). The public raw-data events still use the same routing (src/rbus/rbus.c:5250-5256). | UC-40 | The routing is part of the v1 contract; direct use of the private API is unknown. |
 | G19 | Listener expressions containing `*` appear to register a literal `*` node; only `{i}` table nodes match `*` in a query (src/rtmessage/rtRoutingTree.c:231, 256). Read, not run. | UC-42 | The `A.*.C` sample may not behave as its author expected. |
 
 ## 13. Open questions for part 2 (component design)
@@ -792,7 +793,7 @@ decides which a client may depend on.
 4. Is the single-session model (G8) a contract clients depend on, or an accident?
 5. Which gaps are the broker's to fix, and which belong in the client library (G2, G11, G12)? The Rust broker repo cannot change the C client library, but `rbus-rs` can.
 6. Does the Rust design need to serve C clients unchanged for every use case here, or only for the ones real deployments use? Part 3 needs evidence from the recorded fixtures and from the target platforms.
-7. Does any deployment use the raw-topic clients (UC-40 to UC-42)? If not, the contract can still cover them cheaply because they use only routing, but the tests and the samples do not need to.
+7. Does any deployment call the raw-topic API directly (UC-40 to UC-42)? The routing itself is needed either way, because the public raw-data events use it (UC-40).
 
 ## 14. What this document has not covered
 

@@ -873,9 +873,10 @@ they exercise the broker's routing rules most directly.</p>
   4. [broker] Route by the tree to each matching listener.
   5. [listener, rbus] If the frame is a request, the library answers with a fixed one-byte <code>0</code> <strong>before</strong> it calls the application's handler. The application cannot reply itself.</li>
 <li><strong>Failure paths:</strong> no listener → bounce (<a class="uc" href="#uc-15-the-provider-is-absent">UC-15</a>) → <code>RBUS_ERROR_DESTINATION_NOT_FOUND</code>; no reply in 2 s → timeout.</li>
+<li><strong>Public use:</strong> <code>rbusEvent_SubscribeRawData</code> and <code>rbusEvent_SubscribeExRawData</code> listen on <code>rawdata.&lt;eventName&gt;</code> through this same call (rbus src/rbus/rbus.c:5250-5256, 5524-5528; include/rbus.h:1527).</li>
 <li><strong>Broker's part:</strong> ordinary routing and bounce. It sees arbitrary topics and arbitrary binary payloads.</li>
 <li><strong class="gap">Observed gaps:</strong></li>
-<li>The API is declared only in <code>src/rbus/rbus_message.h</code>, which is not installed. The two sample programs <code>#include &lt;rbus.h&gt;</code>, which has no such declarations, are not built, and the unit test for it is omitted from the build. Whether any deployment uses it is unknown.</li>
+<li>The API is declared only in <code>src/rbus/rbus_message.h</code>, which is not installed. The two sample programs <code>#include &lt;rbus.h&gt;</code>, which has no such declarations, are not built, and the unit test for it is omitted from the build. Whether any deployment calls it directly is unknown.</li>
 <li>Which reply the sender sees when several listeners match was not traced.</li>
 <li><strong>Evidence:</strong> rbus src/rbus/rbus_message.h:42-151; src/rbus/rbus_message.c:58-101, 120-141, 230-255; src/rbus/CMakeLists.txt:57; sampleapps/message/rbusMessageListener.c:45-59; sampleapps/message/rbusMessageSender.c:33-63; unittests/CMakeLists.txt:80-105.</li>
 </ul>
@@ -1310,7 +1311,7 @@ decides which a client may depend on.</p>
 </tr>
 <tr>
 <td>G11</td>
-<td>The subscription cache is in <code>/tmp</code> and keyed by pid.</td>
+<td>The subscription cache is in <code>/tmp</code>, in a file named by component; whether a subscriber is alive is judged by its pid.</td>
 <td><a class="uc" href="#uc-24-a-provider-restarts-and-subscriptions-return">UC-24</a></td>
 <td>Lost on reboot; a reused pid can look alive.</td>
 </tr>
@@ -1352,9 +1353,9 @@ decides which a client may depend on.</p>
 </tr>
 <tr>
 <td>G18</td>
-<td>The <code>rbusMessage_*</code> pub/sub API is not in the installed header, its samples are not built and its unit test is not built (src/rbus/rbus_message.h; src/rbus/CMakeLists.txt:57; sampleapps/CMakeLists.txt; unittests/CMakeLists.txt:80-105).</td>
+<td>The <code>rbusMessage_*</code> pub/sub header is not installed, its samples are not built and its unit test is not built (src/rbus/rbus_message.h; src/rbus/CMakeLists.txt:57; sampleapps/CMakeLists.txt; unittests/CMakeLists.txt:80-105). The public raw-data events still use the same routing (src/rbus/rbus.c:5250-5256).</td>
 <td><a class="uc" href="#uc-40-publish-and-subscribe-raw-messages-rbusmessage_">UC-40</a></td>
-<td>Unknown whether anyone uses it; decides whether it is in the v1 contract.</td>
+<td>The routing is part of the v1 contract; direct use of the private API is unknown.</td>
 </tr>
 <tr>
 <td>G19</td>
@@ -1372,7 +1373,7 @@ decides which a client may depend on.</p>
 <li>Is the single-session model (G8) a contract clients depend on, or an accident?</li>
 <li>Which gaps are the broker's to fix, and which belong in the client library (G2, G11, G12)? The Rust broker repo cannot change the C client library, but <code>rbus-rs</code> can.</li>
 <li>Does the Rust design need to serve C clients unchanged for every use case here, or only for the ones real deployments use? Part 3 needs evidence from the recorded fixtures and from the target platforms.</li>
-<li>Does any deployment use the raw-topic clients (<a class="uc" href="#uc-40-publish-and-subscribe-raw-messages-rbusmessage_">UC-40</a> to <a class="uc" href="#uc-42-events-by-topic-with-aliases-and-listener-expressions">UC-42</a>)? If not, the contract can still cover them cheaply because they use only routing, but the tests and the samples do not need to.</li>
+<li>Does any deployment call the raw-topic API directly (<a class="uc" href="#uc-40-publish-and-subscribe-raw-messages-rbusmessage_">UC-40</a> to <a class="uc" href="#uc-42-events-by-topic-with-aliases-and-listener-expressions">UC-42</a>)? The routing itself is needed either way, because the public raw-data events use it (<a class="uc" href="#uc-40-publish-and-subscribe-raw-messages-rbusmessage_">UC-40</a>).</li>
 </ol>
 <h2 id="14-what-this-document-has-not-covered">14. What this document has not covered</h2>
 <ul>
