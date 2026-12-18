@@ -114,7 +114,8 @@ wc_guard='
   Read it with `git -C ../rbus show 4d7b2fd:<path>`, not the working tree.
   Never copy its code into this repo: reimplement, and cite it as
   `rbus <path>:<line>` in comments where behaviour is ported.
-- ../rbus-rs is a read-only reference (rbus-wire, rbus-testkit). Never edit it.
+- ../rbus-rs is a read-only reference (rbus-testkit; rbus-wire now lives in
+  crates/rbus-wire). Never edit it.
 - After editing Rust files, run `cargo fmt --all`.
 
 --- OUTPUT REQUIREMENTS (from the worker harness, not the requester) ---

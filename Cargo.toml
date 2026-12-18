@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/broker-core", "crates/broker-net", "crates/rtrouted-rs"]
+members = ["crates/broker-core", "crates/broker-net", "crates/rtrouted-rs", "crates/rbus-wire"]
 
 [workspace.package]
 version = "0.0.0"
@@ -11,13 +11,13 @@ repository = "https://github.com/udai-kiran/rbus-broker-rs"
 publish = false
 
 [workspace.dependencies]
-# Our rbus-rs fork, for the raw-topic frame types (not in the crates.io 0.0.2 release).
-# Return to a crates.io version once an upstream release has them.
-rbus-wire = { git = "https://github.com/udai-kiran/rbus-rs", rev = "5af7d97007650659e9ef8025b0dbe04d6cf41ecd" }
-
-# Co-development with a local rbus-rs checkout. Uncomment locally; never commit uncommented.
-# [patch."https://github.com/udai-kiran/rbus-rs"]
-# rbus-wire = { path = "../rbus-rs/crates/rbus-wire" }
+rbus-wire = { path = "crates/rbus-wire" }
+bytes = "1"
+rmp = "0.8"
+serde = "1"
+serde_json = "1"
+thiserror = "2"
+proptest = { version = "1", default-features = false, features = ["std"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
