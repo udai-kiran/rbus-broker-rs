@@ -1,0 +1,529 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>rbus broker: component design</title>
+<style>
+:root {
+  --bg:#fbfaf7; --fg:#1f2328; --muted:#5b6470; --line:#dcd8cf; --card:#fff;
+  --accent:#9a3412; --accent-soft:#fdf0e6; --gap:#b42318; --gap-soft:#fdecea; --ok:#146c43; --ok-soft:#e6f4ec;
+  --code:#f3f1ec;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg:#17181a; --fg:#e6e3dc; --muted:#a09b90; --line:#33322e; --card:#1e1f21;
+    --accent:#f0a36b; --accent-soft:#2b2119; --gap:#f1998f; --gap-soft:#2c1a18; --ok:#7bd1a3; --ok-soft:#14261d; --code:#26272a; }
+}
+* { box-sizing:border-box; }
+body { margin:0; background:var(--bg); color:var(--fg);
+  font:16px/1.6 -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif; }
+.wrap { display:grid; grid-template-columns:290px minmax(0,1fr); gap:40px; max-width:1320px; margin:0 auto; padding:28px 24px 80px; }
+nav { position:sticky; top:16px; align-self:start; max-height:calc(100vh - 32px); overflow:auto;
+  border-right:1px solid var(--line); padding-right:16px; font-size:13.5px; }
+nav strong { display:block; margin-bottom:8px; color:var(--muted); text-transform:uppercase; letter-spacing:.06em; font-size:11.5px; }
+nav ul { list-style:none; margin:0; padding-left:0; }
+nav ul ul { padding-left:12px; border-left:1px solid var(--line); margin:2px 0 6px 4px; }
+nav li { margin:1px 0; }
+nav a { color:var(--fg); text-decoration:none; display:block; padding:1px 4px; border-radius:4px; }
+nav a:hover { background:var(--accent-soft); color:var(--accent); }
+main { min-width:0; }
+h1 { font-size:2rem; line-height:1.2; margin:.2em 0 .4em; }
+h2 { font-size:1.45rem; margin:2.2em 0 .6em; padding-bottom:.25em; border-bottom:2px solid var(--line); }
+h3 { font-size:1.12rem; margin:2em 0 .5em; padding:.45em .7em; background:var(--card);
+  border:1px solid var(--line); border-left:4px solid var(--accent); border-radius:6px; scroll-margin-top:12px; }
+h4 { font-size:1rem; margin:1.4em 0 .3em; color:var(--muted); }
+p, li { max-width:78ch; }
+a { color:var(--accent); }
+a.uc { text-decoration:none; font-weight:600; font-variant-numeric:tabular-nums; border-bottom:1px dotted var(--accent); }
+code { background:var(--code); padding:.08em .35em; border-radius:4px; font:0.9em ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+pre { background:var(--code); padding:12px 14px; border-radius:8px; overflow:auto; border:1px solid var(--line); }
+pre code { background:none; padding:0; }
+table { border-collapse:collapse; width:100%; margin:1em 0; font-size:14.5px; background:var(--card);
+  border:1px solid var(--line); border-radius:8px; display:block; overflow-x:auto; }
+th, td { border:1px solid var(--line); padding:6px 10px; text-align:left; vertical-align:top; }
+th { background:var(--accent-soft); font-weight:650; white-space:nowrap; }
+td code { white-space:nowrap; }
+ul, ol { padding-left:1.4em; }
+li > ul, li > ol { margin:.25em 0; }
+strong.gap { color:var(--gap); }
+.chk { font-size:.7rem; font-weight:700; letter-spacing:.04em; text-transform:uppercase; color:var(--ok);
+  background:var(--ok-soft); padding:2px 7px; border-radius:99px; vertical-align:middle; margin-left:6px; white-space:nowrap; }
+.banner { background:var(--accent-soft); border:1px solid var(--line); border-left:4px solid var(--accent);
+  padding:10px 14px; border-radius:6px; margin:0 0 1.2em; font-size:14.5px; }
+@media (max-width:900px) { .wrap { grid-template-columns:1fr; } nav { position:static; max-height:none; border-right:0;
+  border-bottom:1px solid var(--line); padding-bottom:12px; } }
+@media print { nav { display:none; } .wrap { display:block; } h3 { break-after:avoid; } body { background:#fff; color:#000; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+<nav><strong>Contents</strong><div class="toc">
+<ul>
+<li><a href="#0-what-this-document-decides-and-what-it-does-not">0. What this document decides, and what it does not</a><ul>
+<li><a href="#01-decisions-already-taken">0.1 Decisions already taken</a></li>
+<li><a href="#02-scope-of-the-broker">0.2 Scope of the broker</a></li>
+</ul>
+</li>
+<li><a href="#1-component-view">1. Component view</a></li>
+<li><a href="#2-components">2. Components</a><ul>
+<li><a href="#21-transport">2.1 Transport</a></li>
+<li><a href="#22-broker-core">2.2 Broker core</a></li>
+<li><a href="#23-process-shell">2.3 Process shell</a></li>
+</ul>
+</li>
+<li><a href="#3-interfaces">3. Interfaces</a><ul>
+<li><a href="#31-transport-and-core">3.1 Transport and core</a></li>
+<li><a href="#32-core-and-process-shell">3.2 Core and process shell</a></li>
+</ul>
+</li>
+<li><a href="#4-data-ownership-and-failure-model">4. Data, ownership and failure model</a></li>
+<li><a href="#5-alias-persistence-across-a-broker-restart-dd-1">5. Alias persistence across a broker restart (DD-1)</a><ul>
+<li><a href="#51-the-problem">5.1 The problem</a></li>
+<li><a href="#52-what-the-broker-must-do">5.2 What the broker must do</a></li>
+<li><a href="#53-why-this-works-with-unchanged-c-clients">5.3 Why this works with unchanged C clients</a></li>
+<li><a href="#54-risks-and-limits">5.4 Risks and limits</a></li>
+</ul>
+</li>
+<li><a href="#6-reserved-namespace-dd-2">6. Reserved namespace (DD-2)</a></li>
+<li><a href="#7-disposition-of-every-observed-gap-proposed">7. Disposition of every observed gap (proposed)</a></li>
+<li><a href="#8-cross-cutting-design-rules">8. Cross-cutting design rules</a><ul>
+<li><a href="#81-compatibility-rule">8.1 Compatibility rule</a></li>
+<li><a href="#82-room-for-later">8.2 Room for later</a></li>
+<li><a href="#83-observability">8.3 Observability</a></li>
+</ul>
+</li>
+<li><a href="#9-impact-on-the-existing-m2-code-high-level">9. Impact on the existing M2 code (high level)</a></li>
+<li><a href="#10-open-items">10. Open items</a></li>
+</ul>
+</div>
+</nav>
+<main>
+<div class="banner">Generated from <code>02-component-design.md</code> by <code>build_html.py</code>. Edit the Markdown, not this page.</div>
+<h1 id="rbus-broker-component-design">rbus broker: component design</h1>
+<p>Status: <strong>draft 3</strong> for review. Two external review rounds were run; the changes made after the
+second round have not been reviewed again. Part 2 of the design-first work. Inputs: part 1
+(<code>01-use-cases.md</code>, in PR #8). Not yet written: part 3 (the wire and behaviour contract, with the
+keep-or-fix ledger for every C quirk) and part 4 (the Rust crate design that follows from 2 and 3).</p>
+<p>Audience: agents and engineers working on the Rust port. A rendered copy for people is
+<code>02-component-design.html</code>, generated from this file by <code>build_html.py</code>. Edit only this file.</p>
+<h2 id="0-what-this-document-decides-and-what-it-does-not">0. What this document decides, and what it does not</h2>
+<p>It decides <strong>responsibilities, boundaries, ownership of state, and the policy for each observed gap</strong>.
+It does not decide byte formats (part 3) or Rust types and crate APIs (part 4).</p>
+<p>Every requirement is stated as an outcome a client or operator can observe, and traced to the use
+cases (UC-nn) and gaps (Gn) of part 1. Nothing here restates how the C code is built. Where this
+document departs from C, the departure is called out so part 3 can record it.</p>
+<h3 id="01-decisions-already-taken">0.1 Decisions already taken</h3>
+<table>
+<thead>
+<tr>
+<th>ID</th>
+<th>Decision</th>
+<th>Taken by</th>
+<th>Consequence</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>DD-1</td>
+<td>After a broker restart, the broker <strong>persists aliases</strong> and re-attaches them when the same owner re-subscribes (section 5).</td>
+<td>project owner</td>
+<td>Fixes G1 for unchanged C clients. Needs a small persistence port.</td>
+</tr>
+<tr>
+<td>DD-2</td>
+<td>The broker <strong>reserves its own namespace</strong>: no client may register the broker's control topics or anything under <code>_RTROUTED.</code>, except <code>_RTROUTED.ADVISORY</code> (section 6). All other names behave as in C.</td>
+<td>project owner</td>
+<td>Closes the SUBSCRIBE takeover (G3) without changing what real clients can do.</td>
+</tr>
+<tr>
+<td>DD-0</td>
+<td>The Rust broker serves <strong>unchanged C clients</strong> for every use case in part 1 that a deployment uses. The C source and recorded traffic are the test of that.</td>
+<td>standing project rule</td>
+<td>Part 3 decides what "unchanged" means byte for byte.</td>
+</tr>
+</tbody>
+</table>
+<p>Everything else in this document is a <strong>proposal</strong> until the owner confirms it.</p>
+<h3 id="02-scope-of-the-broker">0.2 Scope of the broker</h3>
+<p>In scope: everything <code>rtrouted</code> does that a client or operator can observe (part 1, groups A to I).</p>
+<p>Out of scope for the broker (they belong to the client library, to separate services, or to v2):</p>
+<ul>
+<li>The session manager (UC-12, G8). It is an ordinary provider, not part of the broker.</li>
+<li>Subscription persistence and cleanup of crashed subscribers on the provider side (UC-24, UC-25, G2, G11). They live in the client library.</li>
+<li>Encryption of the client link (UC-39). Excluded from v1; the design keeps room (section 8.2).</li>
+<li>Round-trip timestamping, router benchmarking and the quick-get shortcut (already excluded in the plan).</li>
+</ul>
+<h2 id="1-component-view">1. Component view</h2>
+<pre><code class="language-text">                          +-------------------------------+
+   unix / tcp sockets --&gt; |  Transport (rbus-broker-net)  | &lt;-- one reader and one writer
+                          |  listeners, per-client queues |     task per client
+                          +---------------+---------------+
+                                          | Core::handle(event) -&gt; actions   (one task, in order)
+                          +---------------v---------------+
+                          |   Broker core (broker-core)   |   no I/O, no clocks
+                          |  registry . routes . tree     |
+                          |  dispatcher . control handlers|
+                          |  alias store . advisories     |
+                          +---+-----------+-----------+---+
+                effects: log  |  persist  |  traffic  |
+                          +---v-----------v-----------v---+
+                          |  Process shell (rtrouted-rs)  |
+                          |  CLI . config . pid lock .    |
+                          |  signals . log sink . files   |
+                          +-------------------------------+
+</code></pre>
+<p>The three crates are the ones the plan already has. This design adds responsibilities to each, not
+new crates.</p>
+<h2 id="2-components">2. Components</h2>
+<h3 id="21-transport">2.1 Transport</h3>
+<p><strong>Responsibility.</strong> Own every socket and every task. Turn bytes into frames and frames into bytes. Give
+the core a total, ordered, race-free view of connections.</p>
+<p><strong>Owns.</strong> Listeners; per-client reader and writer tasks; each client's bounded write queue; the
+connection counter; peer identity.</p>
+<p><strong>Requirements.</strong></p>
+<ul>
+<li><strong>T1.</strong> For each accepted connection, emit exactly one <code>Connected</code> and exactly one <code>Closed</code>, in that order, however the connection ends (UC-01, UC-07, plan rule).</li>
+<li><strong>T2.</strong> Deliver events to the core from one task, in arrival order, without blocking the core on any socket (G4, UC-16).</li>
+<li><strong>T3.</strong> Keep a bounded write queue per client. When it is full, close that client and report <code>QueueFull</code>; never wait for it (G4). This is the plan's rule; it departs from C, which writes straight to the socket.</li>
+<li><strong>T4.</strong> Reject malformed frames the way part 3 specifies, and never panic on hostile input (UC-07).</li>
+<li><strong>T5.</strong> Support <code>unix://</code> and <code>tcp://</code> listeners and TCP no-delay (UC-01, UC-38). Own the whole listener life cycle, including a bind requested at run time (<code>Action::Listen</code>, UC-36). Report bind outcomes to the process shell, which holds only the startup policy (G7).</li>
+<li><strong>T6.</strong> Pass the peer's identity to the core with <code>Connected</code>: for unix sockets the credentials (the diag gate, UC-34) and the peer process's start time; for TCP the peer's IP address (section 5).</li>
+<li><strong>T7.</strong> On a stop request, stop accepting, finish or drop queued frames within a bounded time, close every socket, and report <code>Closed(Stopping)</code> for each client (UC-02, G5).</li>
+</ul>
+<p><strong>Does not.</strong> Interpret a topic, a route or a payload. The transport names nothing from the core except the <code>api</code> module.</p>
+<h3 id="22-broker-core">2.2 Broker core</h3>
+<p><strong>Responsibility.</strong> Everything that depends on routing state: who is connected, what they registered,
+where each frame goes, and what the broker itself says.</p>
+<p><strong>Owns (single owner, no locks).</strong> The client registry; the route list in registration order; the
+routing tree; the alias store; the duplicate-warning throttle; the traffic-monitor and log-level
+flags; the current time as given by each event.</p>
+<table>
+<thead>
+<tr>
+<th>Sub-component</th>
+<th>Responsibility</th>
+<th>Requirements</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Client registry</td>
+<td>One record per connected client: id, identity string, peer, inbox.</td>
+<td><strong>C1.</strong> A client's inbox is the first registered route whose topic contains <code>.INBOX.</code> (UC-04). <strong>C2.</strong> The first inbox registration produces one connect advisory; every close produces one disconnect advisory, delivered before the client's routes are removed, except when the close is the broker stopping (UC-07).</td>
+</tr>
+<tr>
+<td>Routes and tree</td>
+<td>The ordered route list and the topic tree; add, alias, remove, lookup.</td>
+<td><strong>R1.</strong> Matching is token-exact, with table placeholders <code>{i}</code> matching an instance number, <code>[alias]</code> or <code>*</code> in a query (UC-05, UC-10, G19). Part 3 also records C's wider handling of names in braces (rbus src/rtmessage/rtRoutingTree.c:263-269). <strong>R2.</strong> Removing a route removes every tree entry it owns (D15). <strong>R3.</strong> A registered expression is printable ASCII, under 128 characters (UC-05).</td>
+</tr>
+<tr>
+<td>Dispatcher</td>
+<td>For one frame, pick routes, forward or bounce.</td>
+<td><strong>D1.</strong> Forward to every matching route in tree order, with <code>control_data</code> set to the receiver's route id (UC-09, UC-20). <strong>D2.</strong> If nothing matches and the frame is a request, turn it into an empty response flagged undeliverable and send it to the request's reply topic, once (UC-15). A frame that is not a request is dropped. <strong>D3.</strong> Delivery must not follow a route list that a handler has invalidated (D16). <strong>D4.</strong> A zero-length payload is dispatched like any other (D1, G14).</td>
+</tr>
+<tr>
+<td>Control handlers</td>
+<td>The topics the broker answers itself.</td>
+<td><strong>H1.</strong> SUBSCRIBE add, alias and remove, with the result codes of part 3, replying only to requests (UC-05). <strong>H2.</strong> The four discovery queries, each replying only to requests (UC-30 to UC-33). <strong>H3.</strong> The diag topic, with its two-gate permission check (UC-34). <strong>H4.</strong> No <code>HELLO</code> handler: a frame for that topic is treated as any unrouted frame (UC-04).</td>
+</tr>
+<tr>
+<td>Alias store</td>
+<td>Remember aliases across a broker restart.</td>
+<td><strong>A1</strong> to <strong>A9</strong> in section 5.</td>
+</tr>
+<tr>
+<td>Advisories</td>
+<td>Build connect and disconnect notices.</td>
+<td><strong>V1.</strong> Sent to every route subscribed to <code>_RTROUTED.ADVISORY</code> except the subject, with no error if none exists (UC-04, UC-07).</td>
+</tr>
+<tr>
+<td>Reserved namespace</td>
+<td>Protect the broker's own names.</td>
+<td><strong>N1</strong> to <strong>N3</strong> in section 6.</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Does not.</strong> Do I/O, read a clock, hold a socket, or block. It returns actions; it never performs them.</p>
+<h3 id="23-process-shell">2.3 Process shell</h3>
+<p><strong>Responsibility.</strong> Everything about being a process: CLI, config file, pid lock, logging, files,
+signals, and the wiring of core to transport.</p>
+<p><strong>Requirements.</strong></p>
+<ul>
+<li><strong>P1.</strong> Take the single-instance lock before anything else; a second instance exits with a distinct non-zero code (UC-01).</li>
+<li><strong>P2.</strong> Read the config file (listeners, log level) and the command line. State which wins and what each flag does. Do not reproduce flag behaviour that contradicts the help text (G13).</li>
+<li><strong>P3.</strong> Fail to start, with a clear message and a non-zero exit, when no listener could be bound; log each listener that fails and run with the rest (G7). This departs from C.</li>
+<li><strong>P4.</strong> Handle the termination signals: ask the transport to stop, wait a bounded time, flush the alias snapshot, remove the pid file and the unix socket file, then exit 0 (UC-02, G5).</li>
+<li><strong>P5.</strong> Run in the foreground under a supervisor. The broker does not daemonize (plan divergence D7: it would need <code>unsafe</code>). The existing <code>rbus.service</code> uses <code>Type=forking</code> (rbus conf/rbus.service:23), so the shipped unit must change; <code>-f</code> stays accepted (UC-03).</li>
+<li><strong>P6.</strong> Execute core effects: write log lines, append traffic-monitor records to a file opened safely (no-follow, regular file, mode 0600) and write the alias snapshot (UC-35).</li>
+<li><strong>P7.</strong> Create <code>/tmp/.rbus</code> (mode 0755) at startup; warn and continue if that fails, as C does (rbus src/rtmessage/rtrouted.c:1954-1958). Unchanged C clients write liveness markers there, and a provider drops cached subscriptions whose marker is missing (rbus src/rbus/rbus_subscriptions.c:621-639).</li>
+</ul>
+<h2 id="3-interfaces">3. Interfaces</h2>
+<h3 id="31-transport-and-core">3.1 Transport and core</h3>
+<p>The existing <code>Core</code> interface stays: the transport calls one synchronous <code>handle(event) -&gt; actions</code>
+from one task. Events are <code>Connected</code>, <code>Frame</code> and <code>Closed</code>, each stamped with the transport's
+monotonic time. Actions are <code>Send</code>, <code>Disconnect</code>, <code>Listen</code>, <code>Stop</code> and <code>Effect</code>. <code>Connected</code> gains
+the identity fields of T6.</p>
+<p>Two further additions are proposed, both small:</p>
+<ul>
+<li><strong>Restore.</strong> A new event kind (or a field of the startup configuration) carries the persisted alias snapshot into the core once, before the first <code>Connected</code>. The shell has already dropped a snapshot from another boot (A8) and converted deadlines to core time (A6).</li>
+<li><strong>Persist.</strong> A new effect carries the current snapshot out, emitted when the store changes. It does not share the droppable log channel: it is latest-value-wins, like the log level, and the shell flushes it on stop.</li>
+</ul>
+<h3 id="32-core-and-process-shell">3.2 Core and process shell</h3>
+<p>Effects only: log, set log level, traffic record, routing dump, persist snapshot. The core never
+reads a file or a clock. The shell never reads core state except through effects.</p>
+<h2 id="4-data-ownership-and-failure-model">4. Data, ownership and failure model</h2>
+<table>
+<thead>
+<tr>
+<th>Data</th>
+<th>Owner</th>
+<th>Lifetime</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Sockets, queues</td>
+<td>Transport</td>
+<td>Per connection</td>
+</tr>
+<tr>
+<td>Clients, routes, tree</td>
+<td>Core</td>
+<td>Process lifetime</td>
+</tr>
+<tr>
+<td>Alias store</td>
+<td>Core</td>
+<td>Process lifetime, and across restarts through the snapshot</td>
+</tr>
+<tr>
+<td>Config, pid lock, log sink, files</td>
+<td>Process shell</td>
+<td>Process lifetime</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Failure model (what the design promises).</strong></p>
+<table>
+<thead>
+<tr>
+<th>Event</th>
+<th>Promise</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>A client dies</td>
+<td>Its routes and recoverable aliases are removed, a disconnect advisory goes out, nothing else is affected (UC-07).</td>
+</tr>
+<tr>
+<td>A client stops reading</td>
+<td>Only that client is closed, after its queue fills (T3).</td>
+</tr>
+<tr>
+<td>A client sends garbage</td>
+<td>The client is disconnected or the frame dropped as part 3 specifies; the broker never panics.</td>
+</tr>
+<tr>
+<td>The broker is stopped by signal</td>
+<td>Sockets close, the snapshot is flushed, files are removed, exit 0 (P4).</td>
+</tr>
+<tr>
+<td>The broker crashes and is restarted</td>
+<td>Clients reconnect on their own; aliases return when their owners re-subscribe in time, as of the last snapshot written (A2).</td>
+</tr>
+<tr>
+<td>The snapshot file is missing, stale or corrupt</td>
+<td>The broker starts empty and logs it. A bad snapshot never stops startup.</td>
+</tr>
+</tbody>
+</table>
+<h2 id="5-alias-persistence-across-a-broker-restart-dd-1">5. Alias persistence across a broker restart (DD-1)</h2>
+<h3 id="51-the-problem">5.1 The problem</h3>
+<p>After a restart, a C client replays its <strong>listeners</strong> (inbox and component name, each with its original
+route id) but not the <strong>aliases</strong> (each element name registered under the component's route). The client
+does not store aliases, so only the broker ever knew them (UC-08, G1). Without help, element names stay
+unroutable until the provider re-registers, and nothing prompts it to.</p>
+<h3 id="52-what-the-broker-must-do">5.2 What the broker must do</h3>
+<ul>
+<li><strong>A1. Record.</strong> The store holds, per <strong>owner key</strong>, the successful alias registrations in order. Each keeps both the <strong>original spelling</strong> and the tree's <strong>effective name</strong> (where a <code>{i}</code> table node exists, <code>A.1.Name</code> is stored in the tree as <code>A.{i}.Name</code>, and removal uses that spelling: rbus src/rtmessage/rtRoutingTree.c:244-260, 720-745). An owner key is: inbox name, route expression, client route id and the peer identity of T6 (process start time for unix peers, IP address for TCP). Live entries belong to one connection, so a close removes only that connection's entries. An entry changes only after a successful add or removal by that owner, including removal of the whole route. <strong>No recovery</strong> is offered, and the reason is logged, when the peer identity is unavailable or when two live connections have the same owner key.</li>
+<li><strong>A2. Persist.</strong> On every change, emit the snapshot. The shell writes it atomically (temporary file, then rename), mode 0600. This is <strong>best effort</strong>: a registration acknowledged just before a crash can be lost, and a removal just before a crash can come back. The path is configurable; the default is under <code>/tmp</code> but outside <code>/tmp/rtrouted*</code>, which an existing unit deletes on stop (rbus conf/rbus_rdkv.conf:24).</li>
+<li><strong>A3. Restore.</strong> At startup, every loaded entry becomes <strong>pending</strong>. One that has no deadline gets one; one that has a deadline keeps it. The shell writes the snapshot with these deadlines <strong>before</strong> it accepts connections. If that write fails, the broker logs it and starts with an empty store, so a failing disk cannot renew the window.</li>
+<li><strong>A4. Re-attach.</strong> When a client subscribes a route and all four parts of an owner key match a pending entry, add the pending aliases to that route, in their original order, subject to A5. Each alias added this way is marked <strong>restored</strong>. The claimed entry is live again and its deadline is cleared, so a later restart starts a new window.</li>
+<li><strong>A5. No stealing.</strong> An alias is re-attached only if its name is still free. If another client has registered it in the meantime, skip it and log. Re-attached aliases are subject to section 6. The exact topic <code>_RTROUTED.ADVISORY</code> is the exception: C never treats it as a duplicate (rbus src/rtmessage/rtRoutingTree.c:567-579), and each registration produces a delivery. So every recorded occurrence is restored, and a successful removal drops all of that owner's occurrences.</li>
+<li><strong>A6. Expire.</strong> A pending entry not claimed by its deadline (proposed: 10 minutes after the first restart that made it pending) is dropped. The snapshot stores the deadline on the machine's boot clock, so further restarts do not extend it. The core's event time has its own origin, so the shell converts each stored deadline to it. The core checks the deadline before matching a subscription, and otherwise drops expired entries on the next event. No tick event is needed.</li>
+<li><strong>A7. Accept the owner's own re-registration.</strong> A client may register its elements again after reconnecting; <code>rbus-rs</code> does (rbus-rs crates/rbus/src/conn.rs:448-470). C answers a second add of a name with "duplicate entry" (1001) even from the same route (rbus src/rtmessage/rtRoutingTree.c:567), and <code>rbus-rs</code> then gives the element up (conn.rs:439-442). So: an add of a <strong>restored</strong> alias, in its <strong>original spelling</strong>, by the route that holds it returns success, changes nothing, and clears the mark. A different spelling that reaches the same node is not a replay and keeps C's answer, as does every other duplicate. Advisory registrations are never suppressed this way. This is a <strong>new divergence</strong>.</li>
+<li><strong>A8. Same boot only.</strong> The snapshot carries the machine's boot id. The shell discards a snapshot from another boot (or with no id), because inbox names, route ids and process ids repeat across boots.</li>
+<li><strong>A9. Lifetime.</strong> Recoverable entries are separate from live routes. A client that closes for any reason <strong>other than the broker stopping</strong> loses its entries, as it loses its aliases in C. A close because the broker is stopping removes the live routes but keeps the entries.</li>
+</ul>
+<h3 id="53-why-this-works-with-unchanged-c-clients">5.3 Why this works with unchanged C clients</h3>
+<ul>
+<li>The inbox name embeds the process id, and the owner key adds the process start time, so a new client that reuses a process id does not match.</li>
+<li>A client that only lost its broker keeps its inbox and its route ids. Its inbox listener has a fixed route id and is added when the connection is created, so it takes the first listener slot (rbus src/rtmessage/rtConnection.c:702); other listeners take ids from a per-process counter that starts at 10000 and is never reset (rtConnection.c:247-251). On reconnect the client replays every listener in slot order, each with its original id (rtConnection.c:423-455), so the inbox arrives first and the owner key is complete when the component route arrives. Slot order is not registration order once a listener has been removed and its slot reused, but the inbox is never removed.</li>
+<li>A connect advisory is sent again for the replayed inbox, so subscribers to advisories learn the client is back.</li>
+</ul>
+<h3 id="54-risks-and-limits">5.4 Risks and limits</h3>
+<ul>
+<li><strong>R-A.</strong> The reconnect replay order and ids were read from the C client, not run. The container interop test (milestone M5) must restart only the broker, with a C provider left running.</li>
+<li><strong>R-B.</strong> A client that dropped a provider while the broker was away cannot say so: <code>rbus-rs</code> removes the name locally and sends nothing (rbus-rs crates/rbus/src/conn.rs:391-397). The broker restores the name and, once the route has claimed it, keeps it until the client leaves, which can block another provider. The wire protocol cannot tell this from a C client, which never re-adds. Proposed fix in <code>rbus-rs</code>: after reconnecting, send a removal for names dropped while disconnected.</li>
+<li><strong>R-C.</strong> Two providers may register the same alias in the gap. A5 resolves it (first to register wins), and logs.</li>
+<li><strong>R-D.</strong> The snapshot reveals data model names to a local reader. Mode 0600 and an owner check on load limit that to the broker's user; part 3 sets the exact checks.</li>
+<li><strong>R-E.</strong> TCP peers have no process identity. A second process on the same host with the same inbox name and route id, subscribing before the deadline, inherits the aliases; A7 still lets it register the same names.</li>
+</ul>
+<h2 id="6-reserved-namespace-dd-2">6. Reserved namespace (DD-2)</h2>
+<ul>
+<li><strong>N1.</strong> The broker rejects any attempt by a client to register, alias or re-attach:</li>
+<li>any expression whose <strong>first token</strong> is <code>_RTROUTED</code>, <strong>except</strong> the exact expression <code>_RTROUTED.ADVISORY</code>;</li>
+<li>for <code>_registered_components</code>, <code>_enumerate_elements</code> and <code>_trace_origin_object</code>: an expression that would occupy that node or redirect its lookup. That covers the name itself in any spelling that tokenises to it, such as <code>_registered_components.</code>, and a child in braces, such as <code>_registered_components.{i}</code> (rbus src/rtmessage/rtRoutingTree.c:78-86, 147-178, 654-678). Ordinary children, such as <code>_registered_components.status</code>, stay allowed.</li>
+<li><strong>N2.</strong> The rejection is a SUBSCRIBE reply with an error code that part 3 chooses. A SUBSCRIBE that expects no reply is dropped and logged.</li>
+<li><strong>N3.</strong> Everything else behaves as in C: several clients may register the same <strong>route</strong> and all receive its frames; only an <strong>alias</strong> is refused when the name is taken (rbus src/rtmessage/rtrouted.c:434, 480).</li>
+</ul>
+<p><strong>Why this scope.</strong> It closes the takeover that breaks the broker itself (a client appending itself to
+the SUBSCRIBE topic's route list, G3). No client in the repository and none of the recorded fixtures
+registers a reserved name. Names that deployments or operators supply at run time are unconfirmed.</p>
+<p><strong>Not done.</strong> Binding names to credentials (C clients carry no identity beyond the socket, and it would
+break shared routes that deployments may rely on).</p>
+<h2 id="7-disposition-of-every-observed-gap-proposed">7. Disposition of every observed gap (proposed)</h2>
+<p>Key: <strong>Fix</strong> = the Rust broker behaves better than C and part 3 records a divergence. <strong>Keep</strong> = same as
+C. <strong>Client</strong> = belongs to the client library, not the broker. <strong>Out</strong> = outside the broker.</p>
+<table>
+<thead>
+<tr>
+<th>Gap</th>
+<th>Disposition</th>
+<th>Policy</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>G1 element routes lost on restart</td>
+<td><strong>Fix</strong> (DD-1)</td>
+<td>Section 5.</td>
+</tr>
+<tr>
+<td>G2 crashed-subscriber cleanup not wired</td>
+<td><strong>Client</strong></td>
+<td>The broker already sends the disconnect advisory, and <code>rbus-rs</code> already acts on it (rbus-rs crates/rbus/src/provider/engine/subs.rs:553-564). A C client cannot be changed here.</td>
+</tr>
+<tr>
+<td>G3 no ownership check</td>
+<td><strong>Fix, narrowly</strong> (DD-2)</td>
+<td>Section 6.</td>
+</tr>
+<tr>
+<td>G4 no write queue</td>
+<td><strong>Fix</strong></td>
+<td>T2, T3.</td>
+</tr>
+<tr>
+<td>G5 no signal handling</td>
+<td><strong>Fix</strong></td>
+<td>T7, P4.</td>
+</tr>
+<tr>
+<td>G6 no idle detection</td>
+<td><strong>Keep</strong></td>
+<td>No idle timeout. Optional TCP keepalive is open item 5.</td>
+</tr>
+<tr>
+<td>G7 listener bind failure ignored</td>
+<td><strong>Fix</strong></td>
+<td>P3. In C a failed bind can add a null listener that is later dereferenced.</td>
+</tr>
+<tr>
+<td>G8 one global session</td>
+<td><strong>Out</strong></td>
+<td>A separate provider.</td>
+</tr>
+<tr>
+<td>G9 diag and HELLO have no reply</td>
+<td><strong>Keep</strong></td>
+<td>Diag stays reply-free. The shipped heartbeat unit sends a probe and exits without reading anything, so it cannot show that the broker is making progress; a real health check is deferred (open item 3). <code>HELLO</code> is not implemented (H4).</td>
+</tr>
+<tr>
+<td>G10 two of four discovery replies lack <code>result</code></td>
+<td><strong>Keep</strong></td>
+<td>Clients depend on the shapes (UC-30 to UC-33).</td>
+</tr>
+<tr>
+<td>G11 subscription cache in <code>/tmp</code></td>
+<td><strong>Client</strong></td>
+<td>Provider side. P7 keeps the marker directory it relies on.</td>
+</tr>
+<tr>
+<td>G12 value-change period docs disagree</td>
+<td><strong>Out</strong></td>
+<td>Provider side; part 3 documents the real 2 s for client authors.</td>
+</tr>
+<tr>
+<td>G13 flags contradict help; client limit unenforced; listener array overflow</td>
+<td><strong>Fix</strong></td>
+<td>P2. Keep the flag names that exist; no fixed-size listener array; an explicit, configurable client limit with a high default.</td>
+</tr>
+<tr>
+<td>G14 empty payload not dispatched</td>
+<td><strong>Fix</strong> (D1)</td>
+<td>D4.</td>
+</tr>
+<tr>
+<td>G15 repeated advisory entry left behind</td>
+<td><strong>Fix</strong> (D15)</td>
+<td>R2.</td>
+</tr>
+<tr>
+<td>G16 recycled list walk</td>
+<td><strong>Fix</strong> (D16)</td>
+<td>D3.</td>
+</tr>
+<tr>
+<td>G17 truncated body completed from a stale buffer</td>
+<td><strong>Fix</strong> (D17)</td>
+<td>Each frame is read from its own payload only.</td>
+</tr>
+<tr>
+<td>G18 <code>rbusMessage</code> header is private</td>
+<td><strong>Keep</strong></td>
+<td>The routing is used by the public raw-data events (rbus src/rbus/rbus.c:5250-5256), so it is part of the contract. The broker routes any topic and payload.</td>
+</tr>
+<tr>
+<td>G19 <code>*</code> in listener expressions</td>
+<td><strong>Keep</strong></td>
+<td>The oracle tests cover <code>*</code> under table nodes, not a literal <code>A.*.C</code> listener; part 3 adds that case.</td>
+</tr>
+</tbody>
+</table>
+<h2 id="8-cross-cutting-design-rules">8. Cross-cutting design rules</h2>
+<h3 id="81-compatibility-rule">8.1 Compatibility rule</h3>
+<p>A behaviour a deployed client can observe is kept unless part 3 lists it as a divergence with a
+reason. The test of "can observe" is the programs in part 1 section 11.5 plus the recorded fixtures.
+DD-1, DD-2 and A7 are new divergences: each needs a plan section 6 row, a README note and a test.</p>
+<h3 id="82-room-for-later">8.2 Room for later</h3>
+<ul>
+<li><strong>Encryption (UC-39).</strong> The transport is the only component that sees raw bytes. A cipher would sit between the socket and the frame codec there; the core would not change.</li>
+<li><strong>Authentication.</strong> Peer identity already reaches the core with <code>Connected</code>. A later policy can use it without a new interface.</li>
+</ul>
+<h3 id="83-observability">8.3 Observability</h3>
+<p>The core emits log effects, with the throttle of the C broker's duplicate-registration warning. Part 3
+lists the log lines that tools or tests match on, if any. Metrics are not in scope for v1.</p>
+<h2 id="9-impact-on-the-existing-m2-code-high-level">9. Impact on the existing M2 code (high level)</h2>
+<p>This is a pointer for part 4, not a work plan. Part 3 decides each item.</p>
+<ul>
+<li><strong>Keep as is:</strong> the <code>Core</code> interface, the routing tree and its handles, state ordering, dispatch, the SUBSCRIBE handler's result codes (one exception, A7), advisories, replay tests.</li>
+<li><strong>Add:</strong> the alias store with restore, persist and lifetime rules (section 5); the reserved-namespace check in the SUBSCRIBE handler (section 6); peer identity on <code>Connected</code>.</li>
+<li><strong>Tests that change:</strong> dispatch tests that register the SUBSCRIBE topic on purpose (<code>crates/broker-core/src/dispatch.rs</code>) will expect a rejection under DD-2; keep separate coverage of safe list walking.</li>
+<li><strong>Candidates to simplify, pending part 3's ledger:</strong> the cJSON-compatible request reader; the C-sized storage in the duplicate-warning throttle; the <code>as u32</code> casts that copy C's conversions.</li>
+</ul>
+<h2 id="10-open-items">10. Open items</h2>
+<ol>
+<li><strong>The error code</strong> for a rejected reserved name (N2). Part 3.</li>
+<li><strong>The expiry default</strong> (A6) and the snapshot path. Proposed: 10 minutes and a path under <code>/tmp</code>.</li>
+<li><strong>A real health check</strong> (G9): what a supervisor could observe without a wire change. Deferred.</li>
+<li><strong>Which C flags</strong> (G13) deployments actually pass. Needs the units and config of the target platforms.</li>
+<li><strong>TCP keepalive</strong> (G6): include in v1, or later?</li>
+<li><strong>TCP owners</strong> (R-E): accept the weaker identity (proposed), or persist aliases for unix peers only?</li>
+<li><strong>The proposals in this document</strong> that the owner has not yet confirmed (everything not listed in section 0.1).</li>
+</ol>
+</main>
+</div>
+</body>
+</html>
