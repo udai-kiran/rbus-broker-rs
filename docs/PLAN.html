@@ -42,8 +42,9 @@ blockquote{margin:0;padding:8px 16px;border-left:3px solid var(--line);color:var
 <h1 id="rbus-broker-rs-plan">rbus-broker-rs — plan</h1>
 <p>A Rust reimplementation of <code>rtrouted</code>, the RBUS message broker, that existing
 C and Rust rbus clients can use unchanged.</p>
-<p>Status: <strong>revision 2</strong>. M0 (workspace) and M1 (routing tree) are implemented;
-the broker does not run yet.</p>
+<p>Status: <strong>revision 2</strong>. M0 (workspace), M1 (routing tree) and M2 (broker core:
+SUBSCRIBE, forwarding, the undeliverable bounce, advisories, replay conformance) are
+implemented; there is no transport yet, so the broker does not run.</p>
 <p><strong>Revision 2:</strong> the tokio plumbing is a separate crate, <code>rbus-broker-net</code>, generic over a
 <code>Core</code> trait that the broker logic implements (new G7, sections 3.1–3.5, 7.5, M3a/M3b).
 The transport calls the core synchronously from one task, and the core returns
@@ -72,7 +73,10 @@ as it does against the C broker.</p>
 <li>SPAKE2 key exchange and encryption (<code>WITH_SPAKE2</code>). The <code>spake2plus</code> config key is
   accepted and ignored with a warning.</li>
 <li>Broker-side round-trip timestamping (<code>MSG_ROUNDTRIP_TIME</code>). Timestamps in the
-  header are <strong>passed through unchanged</strong>, so clients built with it still work.</li>
+  header are <strong>passed through unchanged</strong>, so clients built with it still work.
+  Frames the broker originates itself (replies and advisories) always use the 32-byte untimed
+  header; timed clients still decode them because timestamp presence is derived from
+  <code>header_length</code> (<code>rbus src/rtmessage/rtMessageHeader.c:115-158</code>).</li>
 <li>Router benchmarking (<code>ENABLE_ROUTER_BENCHMARKING</code>). The diag commands are
   accepted as no-ops.</li>
 <li>The <code>ENABLE_ROUTE2_QUICK_GET_OPTIMIZATION</code> lookup shortcut. Its own comment
@@ -146,7 +150,7 @@ as it does against the C broker.</p>
 <table>
 <thead><tr><th>Crate</th><th>Depends on</th><th>Tested with</th></tr></thead>
 <tbody>
-<tr><td><code>rbus-broker-core</code></td><td>rbus-wire, serde_json, bytes</td><td>plain unit, property and replay tests; no runtime, no sockets</td></tr>
+<tr><td><code>rbus-broker-core</code></td><td>rbus-wire, bytes (serde_json only as a dev-dependency, for reading fixtures; at runtime it is reached only through rbus-wire's <code>control::encode</code>)</td><td>plain unit, property and replay tests; no runtime, no sockets</td></tr>
 <tr><td><code>rbus-broker-net</code></td><td>rbus-broker-core (the trait and types only), rbus-wire, tokio</td><td>stub cores over real unix and TCP sockets</td></tr>
 <tr><td><code>rbus-broker</code></td><td>both, plus tokio (runtime, macros, signal) and rustix (euid)</td><td>end-to-end tests with rbus-rs and C clients</td></tr>
 </tbody>
@@ -208,7 +212,10 @@ in <code>rbus-broker-core::api</code>.</p>
     fn handle(&amp;mut self, event: Event) -&gt; Vec&lt;Action&gt;;
 }
 
-pub enum Event {               // every event also carries `now`, a monotonic time from the transport
+pub struct Event { pub now: Timestamp, pub kind: EventKind }
+                               // now: monotonic milliseconds from the transport (Timestamp(u64));
+                               // replay uses the record number n, so tests are deterministic
+pub enum EventKind {
     Connected { client: ClientId, peer: Peer, ident: String },
                 // Peer::Unix { cred: Option&lt;Cred { uid, gid, pid }&gt; } | Peer::Tcp { addr }
                 // ident: "&lt;addr&gt;:&lt;port&gt;/&lt;n&gt;" for logs, as C builds it (5.1)
@@ -227,15 +234,17 @@ pub enum Action {
 pub enum Effect {
     SetLogLevel(Level),
     Log { level: Level, message: String },  // already filtered and throttled by the core
-    TrafficLog { sender_inbox: String, dest_inbox: String, topic: Bytes,
+    TrafficLog { sender_inbox: Bytes, dest_inbox: Bytes, topic: Bytes,
                  reply_topic: Bytes, payload: Bytes },                   // one per forward, 5.10
     RoutingDump(String),                                                  // diag logRouting*
 }
 
 // Built by the binary. The core never reads the clock, the environment or files.
-pub struct BrokerConfig { pub euid: u32, pub traffic_monitor: bool, pub log_level: Level,
-                          pub limits: Limits }
+pub struct BrokerConfig { pub euid: u32, pub traffic_monitor: bool, pub log_level: Level }
 </code></pre>
+<p>The core has no payload limit of its own: <code>Limits::max_payload</code> (D3) is the
+transport's, set by the binary on the <code>rbus-broker-net</code> builder (3.5). The core's only
+limits are the routing tree's (<code>limits</code>, 5.3) and <code>validate_string</code>'s (5.2).</p>
 <ul>
 <li><strong>Logging.</strong> The core owns its log level (from <code>BrokerConfig</code>, changed by the
   verbose-logs diag commands) and filters its own <code>Log</code> records before emitting them,
@@ -244,7 +253,11 @@ pub struct BrokerConfig { pub euid: u32, pub traffic_monitor: bool, pub log_leve
   duplicate-registration throttle keeps C's state exactly: one remembered expression
   and its time (<code>rtrouted.c:446</code>), so <code>A, B, A</code> logs three times. The core gets the
   time from a <code>now</code> field on each <code>Event</code>, supplied by the transport, so it still
-  never reads a clock.</li>
+  never reads a clock. As in C, the throttle runs before level filtering, and the remembered
+  expression is truncated to 126 bytes (<code>rtrouted.c:470</code>, <code>:482</code>), so a duplicate
+  of an expression of 127 bytes or more is never throttled
+  (<code>s5_2_throttle_*</code>). Routing dumps go through one function that filters them at
+  Info at event time, like <code>Log</code> (<code>s5_9_routing_dump_filtered_at_info</code>).</li>
 </ul>
 <ul>
 <li><strong>Exactly one <code>Connected</code> and one <code>Closed</code> per connection</strong>, in that order,
@@ -289,16 +302,32 @@ pub struct BrokerConfig { pub euid: u32, pub traffic_monitor: bool, pub log_leve
 <td><code>Clients</code> (id → inbox, peer info, ident), <code>Routes</code> (id → client, route_id, expression), owning the <code>tree</code>. The G3 API.</td>
 </tr>
 <tr>
+<td><code>broker</code></td>
+<td><code>Broker</code>, which implements <code>Core</code>: the connection lifecycle (5.1) and the entry point for frames.</td>
+</tr>
+<tr>
+<td><code>ctx</code></td>
+<td>The per-event context handed to handlers (state, logger, output actions, <code>now</code>) and the logger with its level filter and the duplicate-registration throttle (3.3).</td>
+</tr>
+<tr>
 <td><code>dispatch</code></td>
-<td><code>HANDLERS: &amp;[(&amp;str, Handler)]</code> for the broker topics, plus the forward path. The tree lookup decides delivery and bouncing; for the internal route, the handler is chosen by exact byte comparison (5.4).</td>
+<td>Routing one frame: the live walk of the selected route list, forwarding, the undeliverable bounce (5.4). For the internal route, the handler is chosen by exact byte comparison of the header topic.</td>
 </tr>
 <tr>
 <td><code>handlers/</code></td>
-<td><code>subscribe</code>, <code>discovery</code> (4 queries), <code>diag</code>. Each one is <code>fn(&amp;mut State, ClientId, &amp;RawFrame) -&gt; Vec&lt;Action&gt;</code>.</td>
+<td><code>subscribe</code> (M2), then <code>discovery</code> (4 queries, M4) and <code>diag</code> (M7). Each is <code>fn(&amp;mut Ctx, ClientId, &amp;RawHeader, &amp;[u8])</code>: it reads state and pushes actions into the context.</td>
+</tr>
+<tr>
+<td><code>outbound</code></td>
+<td>Frames the broker originates: the reply header (5.7), <code>SendMessage</code> (replies to client routes only) and advisories (5.5). Bodies are encoded with rbus-wire's <code>control::encode</code>, which matches <code>cJSON_PrintUnformatted</code> for these messages (checked against a C oracle, 7.7).</td>
+</tr>
+<tr>
+<td><code>cjson</code></td>
+<td>A reader that reproduces cJSON 1.7.19's parser for request bodies (5.2): what it accepts, <code>cJSON_GetObjectItem</code> and <code>valueint</code>.</td>
 </tr>
 <tr>
 <td><code>reply</code></td>
-<td>cJSON-compatible JSON writer for broker replies (see 5.8).</td>
+<td>cJSON-compatible JSON writer for the discovery replies, with duplicate keys (5.8). Arrives in M4.</td>
 </tr>
 <tr>
 <td><code>limits</code></td>
@@ -351,7 +380,7 @@ server.run().await?;                  // returns after Action::Stop
 <tr>
 <td>rbus-wire's recorded fixtures (<code>tests/fixtures/*.jsonl</code>)</td>
 <td>Replay conformance oracle (section 7)</td>
-<td>They hold real <code>to_broker</code> and <code>from_broker</code> frames from C <code>rtrouted</code>. We use them from the fork at the pinned rev, not by copying them. <code>rbus-testkit</code> has no API that locates them, so M2 decides how the replay harness finds them (section 10).</td>
+<td>They hold real <code>to_broker</code> and <code>from_broker</code> frames from C <code>rtrouted</code>. We use them from the fork at the pinned rev, not by copying them. The replay test finds them through <code>cargo metadata --offline --locked --filter-platform &lt;host&gt;</code>: rbus-wire's <code>manifest_path</code>, plus <code>tests/fixtures</code>. Cargo.lock is the only pin. <code>RBUS_WIRE_FIXTURES</code> overrides the path; if neither works, the test fails loudly (section 10).</td>
 </tr>
 </tbody>
 </table>
@@ -386,7 +415,13 @@ Apache-2.0, and a NOTICE file credits rdkcentral/rbus as the protocol reference.
   always pass 1), so in practice it changes nothing for clients. We accept
   <code>-d</code> and ignore it.</li>
 <li><strong>Read errors or EOF</strong> (<code>rtrouted.c:2156-2163</code>): remove the client, send a
-  <strong>disconnect advisory</strong>, clear <strong>all</strong> its routes and aliases.</li>
+  <strong>disconnect advisory</strong>, clear <strong>all</strong> its routes and aliases. The advisory
+  is sent even when the client never registered an inbox: its body is then
+  <code>{"event":1,"inbox":""}</code>. The client concerned never receives its own advisory.
+  The core does this on every <code>Closed</code> except <code>Closed { reason: Stopping }</code>, which
+  clears the routes silently (3.3). <code>Closed</code> or a frame for an unknown client, and a
+  second <code>Connected</code> for a known one, are logged at Debug and change nothing
+  (<code>s5_1_*</code>).</li>
 <li><strong>Bad preamble</strong> (wrong marker or version): C resets and keeps reading
   (<code>rtrouted.c:1714</code>). We disconnect instead (D2). We also disconnect on any other
   header decode failure (D2), including a fixed part that isn't 32 or 72 bytes (D12), and on
@@ -434,6 +469,28 @@ ASCII and a length limit, below).</p>
 <li><strong>Action order:</strong> when a new inbox route triggers the connect advisory, the advisory
   is emitted <strong>before</strong> the registration reply, as C does (<code>rtrouted.c:867</code>, then
   the reply at the end of the handler).</li>
+<li><strong>The body is read as cJSON 1.7.19 reads it</strong> (module <code>cjson</code>). The rules,
+  each checked against a C oracle linked with the system cJSON:
+  the payload is cut at its first NUL, and bytes after the first JSON value are ignored;
+  a UTF-8 BOM is skipped; every byte up to <code>0x20</code> is whitespace; nesting deeper than
+  1000 fails; a number starts only with <code>-</code> or a digit and takes the longest
+  <code>strtod</code> prefix (so <code>+1</code> and <code>.1</code> fail, while <code>01</code> and <code>1.</code> read as 1);
+  a malformed <code>\uXXXX</code> escape decodes to an empty string; keys and strings are cut at an
+  escaped NUL; bytes are not checked for UTF-8.
+  Fields are looked up as <code>cJSON_GetObjectItem</code> does: the first member whose key
+  matches, ignoring ASCII case. Numbers are read through <code>valueint</code>, which saturates
+  at the <code>i32</code> range, and <code>true</code> reads as 1 (<code>rtMessage.c:390</code>). So <code>add</code> of
+  <code>1.5</code> or <code>true</code> adds, while <code>2</code>, <code>"1"</code>, <code>false</code> and <code>null</code> take the
+  removal branch; <code>route_id</code> is then cast to <code>u32</code> (<code>-1</code> is <code>0xFFFFFFFF</code>, and
+  <code>4294967295</code> saturates to <code>2147483647</code> first). A body that isn't UTF-8 is
+  handled exactly as C handles it (this replaces the former D13)
+  (<code>s5_2_add_is_valueint</code>, <code>s5_2_route_id_cast</code>,
+  <code>s5_2_field_lookup_case_insensitive_first_match</code>, <code>s5_2_non_utf8_body_as_c</code>).</li>
+<li><strong>Logging, as C logs:</strong> a parse failure logs "Bad Subscribe message" and the sender;
+  a field failure logs "Bad subscription message from &lt;ident&gt;"; a rejected unsubscribe
+  logs "Rejected unsubscribe for unowned topic"; a throttled duplicate logs "Rejecting
+  Duplicate Registration". If the reply finds no route, <code>SendMessage</code> warns, and the
+  handler logs "Response couldn't be sent" at Info (5.7).</li>
 </ul>
 <h3 id="53-routing-tree-rtroutingtreec">5.3 Routing tree (<code>rtRoutingTree.c</code>)</h3>
 <ul>
@@ -504,12 +561,40 @@ ASCII and a length limit, below).</p>
   bounce. So <code>{x}.INBOX.SUBSCRIBE</code>, which can reach the internal route through the
   lookup quirk (5.3), runs nothing and is not bounced. Test this case. It relies on startup
   order: SUBSCRIBE is registered first, so <code>_RTROUTED</code> is the first root child
-  (<code>rtrouted.c:1966-1978</code>).</li>
+  (<code>rtrouted.c:1966-1978</code>). Until M4 and M7 add them, the four discovery topics and
+  DIAG reach a stub that logs "no handler" at Info and does nothing else; they are not
+  bounced (<code>s5_4_discovery_topics_hit_stub</code>).</li>
 <li>A topic with several routes goes to <strong>all</strong> of them, in tree order.</li>
+<li><strong>The route list is walked live, as C walks it</strong> (<code>rtrouted.c:1552-1580</code>).
+  C iterates the tree's own list and reads each entry's successor before it runs the
+  entry's handler. A SUBSCRIBE handler can change that list: a client may register
+  <code>_RTROUTED.INBOX.SUBSCRIBE</code> itself as a new route, since new routes skip the
+  duplicate check, so the node's list is <code>[internal, R, …]</code>. We hold a handle to the
+  list (<code>ListRef</code>, which dies when the list is destroyed or its node is reused)
+  rather than a copy, and follow C's rules: when the current entry was the tail, the
+  walk ends, so a route the handler appends is not visited; otherwise the walk
+  continues from the successor through the live list, so later appends and removals
+  are seen. If the handler removed the successor as an alias while its route lives on, C
+  still delivers to it through the prefetched item. That item is now recycled, and its
+  <code>next</code> is whatever headed the node's free list (<code>rtList.c</code>). When the free list
+  was empty, the walk ends there, and we do the same. When it was not, C goes on into stale
+  items; that is D16. The cases where C's walk leaves the live list are D16
+  (<code>s5_4_route_added_during_dispatch_*</code>, <code>s5_4_later_removal_observed_by_walk</code>,
+  <code>s5_4_successor_alias_removed_delivered_then_stop</code>).</li>
+<li><strong>The bounce re-reads the original body.</strong> When the bounced frame reaches the internal
+  route (a <code>reply_topic</code> of <code>_RTROUTED.INBOX.SUBSCRIBE</code>), the handler parses the
+  <em>original</em> payload: C empties only the forwarded copy. It has no <code>Request</code>
+  flag, so nothing is replied (<code>s5_4_bounce_to_subscribe_reads_original_payload</code>).</li>
+<li>With the traffic monitor on, each forward emits its <code>TrafficLog</code> before its
+  <code>Send</code> (5.10).</li>
 </ul>
 <h3 id="55-advisories-rtroutedc1363">5.5 Advisories (<code>rtrouted.c:1363</code>)</h3>
 <p><code>{"event":0|1,"inbox":"…"}</code> to <code>_RTROUTED.ADVISORY</code>, sent to every subscriber
-except the client concerned. Having no subscribers is not an error.</p>
+except the client concerned. Having no subscribers is not an error. The header has seq 0,
+no flags, an empty <code>reply_topic</code> and no timestamps. A route listed twice on the node
+(repeated subscriptions, D15) receives the advisory twice; this is not capped
+(<code>s5_5_repeated_advisory_subscription_sends_twice</code>). The cost is linear in the
+subscriber's own repeat count, and M8's hostile-input suite measures it.</p>
 <h3 id="56-hello-rtroutedc924">5.6 HELLO (<code>rtrouted.c:924</code>): not ported</h3>
 <p>C has a handler for <code>_RTROUTED.INBOX.HELLO</code>, but <code>main</code> never adds that topic to
 the routing tree. Only SUBSCRIBE, the four discovery topics and DIAG are registered
@@ -521,8 +606,11 @@ other; then it receives HELLOs, as in C.)</p>
 <h3 id="57-broker-replies-prep_reply_header_from_request-rtroutedc805">5.7 Broker replies (<code>prep_reply_header_from_request</code>, <code>rtrouted.c:805</code>)</h3>
 <p>The reply header has the same version and seq, <code>flags = Response</code>, <code>topic =
 request.reply_topic</code>, <code>reply_topic = request.topic</code>, and the timestamps copied.
-It is sent via <code>SendMessage</code> (<code>rtrouted.c:542</code>): every route matching the topic
-receives it, with <code>control_data</code> set to that route's id.</p>
+It is sent via <code>SendMessage</code> (<code>rtrouted.c:542</code>): every <strong>client</strong> route matching
+the topic receives it, with <code>control_data</code> set to that route's id. Internal routes are
+skipped (<code>rtrouted.c:568</code>). If nothing matches, it logs "Could not find route to
+destination" at Warn, except when the topic is <code>_RTROUTED.ADVISORY</code>
+(<code>s5_7_*</code>).</p>
 <h3 id="58-discovery-rtroutedc984-1246">5.8 Discovery (<code>rtrouted.c:984-1246</code>)</h3>
 <p>Replies only when <code>Request</code> is set. Key order and duplicates must match cJSON:</p>
 <table>
@@ -663,7 +751,7 @@ owned by euid, <code>nlink == 1</code>. Otherwise refuse.</p>
 <tr>
 <td>D8</td>
 <td>When forwarding to a destination fails with <code>EBADF</code>, the <strong>sender's</strong> routes are cleared (<code>rtRouted_ClearClientRoutes(clnt)</code>, <code>rtrouted.c:1580-1581</code>), and that happens while the loop is still iterating a route list borrowed from the tree. It clears the wrong client and possibly causes a use-after-free (not confirmed by running).</td>
-<td>A failed write disconnects the <strong>destination</strong>. The target list is collected before any action runs.</td>
+<td>A failed write disconnects the <strong>destination</strong>. Write errors reach the core as a <code>Closed</code> event, never during a dispatch, so they cannot change a route list while it is being walked (5.4).</td>
 <td>A bug; G3/G4 remove the hazard.</td>
 </tr>
 <tr>
@@ -692,9 +780,7 @@ owned by euid, <code>nlink == 1</code>. Otherwise refuse.</p>
 </tr>
 <tr>
 <td>D13</td>
-<td>A subscribe body parses whatever its bytes (cJSON doesn't check UTF-8). Only the topic prefix before a NUL is then checked by <code>validate_string</code> (<code>rtrouted.c:184</code>, <code>:847</code>).</td>
-<td>A body that isn't valid UTF-8, even in an unrelated field, fails <code>serde_json</code> at the first validation stage (5.2), so the reply is <code>RT_ERROR</code>. If cJSON parses the body, C answers <code>RT_ERROR_INVALID_ARG</code> for bad bytes in the topic prefix and otherwise handles it like any valid body (5.2), which can still fail (<code>A..B</code> → <code>RT_ERROR_INVALID_EXPRESSION</code>). Trailing bytes after the JSON are a separate deferred parser item (section 8). Header topics are unaffected: they stay raw bytes (5.3).</td>
-<td>No real client sends such a body.</td>
+<td colspan="3"><strong>Withdrawn in M2.</strong> It covered subscribe bodies that are not UTF-8, which a <code>serde_json</code> reader would have rejected. The core reads request bodies with a cJSON-compatible reader (5.2) instead, so such a body is handled exactly as C handles it (<code>s5_2_non_utf8_body_as_c</code>).</td>
 </tr>
 <tr>
 <td>D14</td>
@@ -708,14 +794,30 @@ owned by euid, <code>nlink == 1</code>. Otherwise refuse.</p>
 <td>Removing a route removes every entry. While the route lives it is still delivered to once per entry, as in C.</td>
 <td>Memory safety. A route that is gone must not stay in the tree.</td>
 </tr>
+<tr>
+<td>D16</td>
+<td>Dispatch walks a route list borrowed from the tree while a SUBSCRIBE handler may change it (5.4). In three cases the walk leaves the live list. (a) When the handler removes the successor's whole route, the list item is recycled but the route it points to is freed (<code>rtRoutingTree.c:107-112</code>, <code>:382-389</code>), and C reads freed memory. (b) When the node's free list already held an item, the recycled successor's <code>next</code> leads into that stale item, and C delivers to whatever it still points to: a route removed earlier as an alias is delivered to again, while a freed one is read after free. For example, routes A then B on the SUBSCRIBE topic, B removes its alias, then A removes its own: C delivers to A, then to B through the recycled item. (c) When the handler destroys the list itself, C reads freed items.</td>
+<td>The walk stops. A successor whose whole route was removed is not delivered to. A successor removed only as an alias is delivered to and then the walk stops, as C does when the free list was empty (5.4), whatever the free list holds; in the example, only A is delivered to. The third case cannot arise from a handler today, because every list a handler runs from holds the internal route, which no client can remove; the check is kept as defence.</td>
+<td>Memory safety. Visiting recycled items depends on allocator history, not on the routing state. No client registers the broker's own SUBSCRIBE topic.</td>
+</tr>
+<tr>
+<td>D17</td>
+<td>A request body is parsed as a C string that starts at the payload, whatever the payload length, in a read buffer that is not cleared between frames (<code>rtMessage.c:107-127</code>, <code>rtrouted.c:1613-1619</code>, <code>:1785-1804</code>). Bytes left over from an earlier, longer frame can complete a truncated body.</td>
+<td>Only the frame's own payload is parsed (cut at its first NUL). A truncated body fails to parse and is answered with <code>RT_ERROR</code>.</td>
+<td>Behaviour must not depend on earlier traffic. The core never sees a receive buffer: the transport hands it one payload per frame.</td>
+</tr>
 </tbody>
 </table>
 <p>Every divergence is documented in the README and covered by a test that asserts
 the Rust behaviour. D12 to D14 come from the wire audit
 (<code>tasks/wire-audit/frame-limits.md</code>, C at <code>4d7b2fd</code>). D15 was found while porting the
 routing tree (M1) and is tested in <code>rbus-broker-core</code>. D12 and D14 are framing rules,
-enforced and tested in <code>rbus-broker-net</code> (M3a) next to D2 and D3; D13 is a registration
-rule, tested in <code>rbus-broker-core</code> (M2).</p>
+enforced and tested in <code>rbus-broker-net</code> (M3a) next to D2 and D3. D13 was withdrawn in
+M2. D16 and D17 were found while porting dispatch (M2) and are tested in
+<code>rbus-broker-core</code>: <code>d16_whole_route_removal_of_successor_stops</code>,
+<code>d16_recycled_free_list_item_not_followed</code> and
+<code>d17_truncated_body_is_not_completed_by_earlier_frame</code>. D1 is tested there too
+(<code>d1_empty_payload_is_dispatched</code>).</p>
 <hr>
 <h2 id="7-testing-strategy">7. Testing strategy</h2>
 <ol>
@@ -743,7 +845,11 @@ rule, tested in <code>rbus-broker-core</code> (M2).</p>
    client has gone, a per-fixture sidecar names the point at which to synthesize its
    <code>Closed</code>. <code>discovery.jsonl</code> needs one: connection 1 (the provider) must stay open
    through <code>n=70</code>, and connection 2 must close between <code>n=62</code> and <code>n=65</code>, because
-   the reply at <code>n=66</code> no longer lists its inbox. Feed all <code>to_broker</code> frames into <code>Broker::handle</code> (decoded with
+   the reply at <code>n=66</code> no longer lists its inbox. The sidecar is
+   <code>crates/broker-core/tests/replay/&lt;fixture&gt;.closes.json</code>, a list of
+   <code>{"conn": 2, "before_n": 63}</code> entries; each synthesizes <code>Closed { Eof }</code> just before
+   record <code>before_n</code>. M2 needs none, because it replays the discovery fixtures only up to
+   their first discovery request (below). Feed all <code>to_broker</code> frames into <code>Broker::handle</code> (decoded with
    <code>next_raw_frame</code>) in the recorded global order (<code>n</code>). Encode emitted frames with
    <code>encode_unchecked</code>, so empty undeliverable bounces can be compared. For each connection, the
    complete sequence of frames the broker emits must equal its recorded
@@ -752,14 +858,32 @@ rule, tested in <code>rbus-broker-core</code> (M2).</p>
    with <code>MSG_ROUNDTRIP_TIME</code> (<code>*_rt.jsonl</code>) carry timestamps the broker stamped
    itself (T2, T3, T5), which we pass through instead (section 1). For those fixtures
    only the timestamps C stamped <em>on that hop</em> are masked, chosen by the frame that
-   triggered the send (a forwarded request has T2 and T3 masked; an undeliverable
-   bounce only T2, since C clears the request flag before the T3 stamp,
-   <code>rtrouted.c:1569</code>, <code>:1595</code>; a forwarded response T5); every other byte, including timestamps C passed through
-   unchanged, must match. Timestamp
+   triggered the send. The mask is the union of C's independent stamps: a triggering frame
+   with <code>Request</code> masks T2, one with <code>Response</code> masks T5 (both stamped on read,
+   <code>rtrouted.c:1672-1681</code>), and T3 is masked when <code>Request</code> is still set at
+   dispatch. So a forwarded request <em>and a broker reply to a request</em> have T2 and T3
+   masked, an undeliverable bounce only T2 (C clears the request flag before the T3 stamp,
+   <code>rtrouted.c:1569</code>, <code>:1595</code>), and a forwarded response T5. Advisories are not
+   derived from a request and are not masked. Every other byte, including timestamps C
+   passed through unchanged, must match. Timestamp
    passthrough has its own test. This covers registration replies, undeliverable
    bounces, discovery and forwarded frames, and catches a dropped delivery. Disconnects,
    cleanup and advisories are not in the recordings; explicit lifecycle scenarios test
-   them.</li>
+   them (<code>tests/scenarios.rs</code>).
+   <br><strong>The M2 set:</strong> nine fixtures replay in full, byte-exact
+   (<code>datetime_value</code>, <code>events_general</code>, <code>events_interval</code>,
+   <code>events_value_change</code>, <code>get_single</code>, <code>get_single_rt</code>, <code>methods</code>,
+   <code>subscribe_filter_initial</code>, <code>undeliverable</code>). Six replay up to their first
+   discovery request, which M4 implements: <code>discovery</code>, <code>get_all_types</code>,
+   <code>get_multi</code> and <code>get_names</code> up to <code>n=59</code>, <code>set_values</code> up to <code>n=66</code>,
+   <code>tables</code> up to <code>n=30</code>. M4 makes them full. A fixture in the directory that is in
+   neither list fails the test, so nothing is skipped silently. So does an empty fixture.
+   <br><strong>Timing:</strong> per-connection comparison alone would accept a reply the broker held back.
+   So each emitted frame must come from the event that the recording places before it: the
+   triggering <code>to_broker</code> record precedes the expected frame, and that client sent no other
+   frame in between. Masked timestamp slots must still equal the triggering frame's own values,
+   since we pass them through; only C's stamped values are ignored. Broker advisories are
+   never masked. A <code>Disconnect</code>, <code>Stop</code> or <code>Listen</code> action fails the replay.</li>
 <li><strong>Hostile input:</strong> truncated frames, huge lengths, bad JSON, over-long topics,
    33-token expressions. The broker must not panic and must disconnect where D2, D3 or D12
    say so (for example the 52-byte fixed form; a 52-byte header with a 32-byte fixed part is
@@ -784,7 +908,10 @@ rule, tested in <code>rbus-broker-core</code> (M2).</p>
      broker swapped for ours. This is the main acceptance gate.</li>
 </ul></li>
 <li><strong>Differential runs:</strong> the same scripted <code>RawClient</code> session against C
-   <code>rtrouted</code> and ours; compare the normalized transcripts.</li>
+   <code>rtrouted</code> and ours; compare the normalized transcripts. In M2, a C oracle linked
+   with the system cJSON 1.7.19 (kept out of the repo, under <code>tasks/</code>) checked the
+   <code>cjson</code> reader on more than 20,000 hand-written, random and mutated bodies, and the
+   reply and advisory bytes on 8,000 cases. Both agreed with no mismatch.</li>
 <li><strong>Gates:</strong> <code>cargo fmt --check</code>, <code>clippy -D warnings</code>, tests, and 90 % line
    coverage on <code>rbus-broker-core</code> and <code>rbus-broker-net</code> (cargo-llvm-cov). Each
    crate's gate is enforced in CI from the milestone that gives it code (M1 for
@@ -815,7 +942,7 @@ rule, tested in <code>rbus-broker-core</code> (M2).</p>
 <tr>
 <td>M2</td>
 <td>The <code>api</code> module (3.3) and <code>Broker</code> implementing <code>Core</code>; <code>state</code>, <code>dispatch</code>, handlers for SUBSCRIBE, forwarding, undeliverable, advisories, disconnect; the replay harness (7.3).</td>
-<td>Unit tests for the core's side of 5.1, and 5.2–5.7; replay passes for registration and undeliverable fixtures.</td>
+<td>Unit tests for the core's side of 5.1, and 5.2–5.7; replay passes for registration and undeliverable fixtures. <strong>Done:</strong> 9 fixtures replay in full and 6 up to their first discovery request (7.3).</td>
 </tr>
 <tr>
 <td>M3a</td>
@@ -875,9 +1002,11 @@ rule, tested in <code>rbus-broker-core</code> (M2).</p>
 <li><strong>Fixture access.</strong> rbus-testkit and the fixtures come from our fork of rbus-rs
    (upstream is <code>PrintPractical/rbus-rs</code>), as a git dev-dependency or submodule pinned
    to the same rev as <code>rbus-wire</code> (3.6). That ties CI to the fork. The alternative is to record our own fixtures
-   with <code>rbus-record</code> in M5. <strong>Open, decide in M2:</strong> <code>rbus-testkit</code> has no API that
-   locates the fixtures, so the replay harness needs a way to find them (a pinned submodule, or
-   locating the dependency's source).</li>
+   with <code>rbus-record</code> in M5. <strong>Settled in M2:</strong> the replay test locates rbus-wire's
+   source through <code>cargo metadata --offline --locked --filter-platform &lt;host&gt;</code> (without the
+   platform filter, offline metadata fails on dependencies that were never fetched), so Cargo.lock
+   is the only pin and there is no submodule. <code>RBUS_WIRE_FIXTURES</code> overrides the path. A
+   missing directory fails the test loudly (3.6, 7.3).</li>
 <li><strong>Reply byte-exactness beyond the fixtures.</strong> For paths with no recording
    (diag never replies; bad-input error replies), we rely on reading cJSON's
    output rules. Differential runs (7.7) cover them.</li>
@@ -907,20 +1036,44 @@ rule, tested in <code>rbus-broker-core</code> (M2).</p>
    <li><em>M2:</em> a SUBSCRIBE that passes field extraction and topic validation takes the removal branch when
      <code>add</code>, read as an integer (so 1.5 reads as 1), differs from 1
      (<code>rtrouted.c:849</code>, <code>:875</code>); <code>_RTROUTED.ADVISORY</code> is exempt from the
-     duplicate-alias check (<code>rtRoutingTree.c:567</code>).</li>
+     duplicate-alias check (<code>rtRoutingTree.c:567</code>). <strong>Settled:</strong>
+     <code>s5_2_add_is_valueint</code>, <code>s5_2_advisory_alias_not_duplicate</code>.</li>
    <li><em>M2:</em> every repeated subscription to <code>_RTROUTED.ADVISORY</code> adds another entry,
      without limit, so one advisory becomes that many sends (as in C). Decide whether to cap or
-     drop repeats; either is a new divergence.</li>
+     drop repeats; either is a new divergence. <strong>Settled:</strong> kept as in C, uncapped. Each entry
+     costs one more send, to the subscriber itself, and D15 already fixes the memory bug. The
+     tree entries and the per-advisory action list stay linear in the subscriber's own repeat
+     count; M8's hostile-input suite measures that
+     (<code>s5_5_repeated_advisory_subscription_sends_twice</code>).</li>
   <li><em>M2:</em> broker replies go only to matching routes that have a client
-     subscription, never to internal routes (<code>rtrouted.c:568</code>).</li>
+     subscription, never to internal routes (<code>rtrouted.c:568</code>). <strong>Settled:</strong>
+     <code>s5_7_reply_skips_internal_route</code>.</li>
    <li><em>M2:</em> the duplicate-warning throttle advances before level filtering, and C
      truncates the remembered expression to 126 bytes (<code>rtrouted.c:470</code>, <code>:482</code>);
-     decide whether to keep the truncation.</li>
+     decide whether to keep the truncation. <strong>Settled:</strong> both kept (3.3),
+     <code>s5_2_throttle_runs_regardless_of_level</code>,
+     <code>s5_2_throttle_127_byte_expression_never_throttled</code>.</li>
    <li><em>M2:</em> the time source: put <code>now</code> in the concrete event type, and give replay
      a deterministic clock. State which <code>Limits</code> the core uses and how the binary
-     sets the transport's payload limit (D3).</li>
+     sets the transport's payload limit (D3). <strong>Settled:</strong> <code>Event { now: Timestamp, kind }</code>;
+     replay uses the record number as milliseconds. <code>BrokerConfig</code> has no limits, and the payload
+     limit is the transport's (3.3) (<code>s5_2_throttle_60s_window</code>).</li>
    <li><em>M2:</em> routing dumps are filtered at INFO in the core, at event time, like
-     <code>Log</code>.</li>
+     <code>Log</code>. <strong>Settled:</strong> <code>s5_9_routing_dump_filtered_at_info</code>; the diag commands
+     that emit them come in M7.</li>
+   <li><em>M8 (open, found in the M2 review):</em> any client can take over SUBSCRIBE, as in C.
+     Registering <code>_RTROUTED.INBOX.SUBSCRIBE.{i}</code> marks the SUBSCRIBE node as a table
+     (<code>rtRoutingTree.c:84-85</code>), so its lookup now returns the client's <code>{i}</code> route,
+     not the broker's (<code>:659-676</code>). Once that client's route is removed, the stale table
+     flag (5.3) leaves the lookup empty, so SUBSCRIBE requests are bounced as undeliverable
+     until restart, and no client can register. Matching C is the current behaviour. Refusing client
+     registrations that would make a broker topic a table, or that fall below one, would be
+     a new divergence. Decide in M8, with a test either way.</li>
+   <li><em>M8 (open, found in the M2 review):</em> closing a client removes its routes one at a time,
+     and each removal walks the tree (as C does, <code>rtrouted.c:499-513</code>). A client that owns N
+     routes on distinct topics therefore costs Θ(N²) in one synchronous <code>Closed</code>, which
+     delays every other client. Measure it in M8's hostile-input suite and, if needed, remove a
+     client's routes in one pass (no wire-visible change).</li>
    <li><em>M3a:</em> callback ordering when a non-read termination (write error, full
      queue, <code>Disconnect</code>) wins while decoded frames are pending: per-reader FIFO,
      and which frames are discarded. Align 3.2, 3.3, 7.5 and CLAUDE.md.</li>
@@ -937,8 +1090,11 @@ rule, tested in <code>rbus-broker-core</code> (M2).</p>
      trailing bytes, so match its parser, not strict JSON; <code>_trace_origin_object</code> key order when the first
      lookup misses (<code>rtrouted.c:1207</code>).</li>
    <li><em>M2:</em> field lookup follows <code>cJSON_GetObjectItem</code> (first match, ignoring case,
-     duplicates kept) and <code>valueint</code> conversion (<code>rtMessage.c:390</code>).</li>
-   <li><em>M2:</em> 5.7's "every route" means client subscription routes (see the reply rule above).</li>
+     duplicates kept) and <code>valueint</code> conversion (<code>rtMessage.c:390</code>). <strong>Settled:</strong> the
+     <code>cjson</code> reader (5.2), <code>s5_2_field_lookup_case_insensitive_first_match</code>, and the oracle
+     differential run (7.7).</li>
+   <li><em>M2:</em> 5.7's "every route" means client subscription routes (see the reply rule above).
+     <strong>Settled:</strong> <code>s5_7_reply_goes_to_every_client_route_with_its_route_id</code>.</li>
    <li><em>M4:</em> traffic-monitor payload quoting: the exact printable range and <code>0x%x</code> spacing
      (<code>rtrouted.c:653-693</code>).</li>
    <li><em>M4:</em> D6: <code>-r</code> adds a <code>&gt;</code> route that <code>_registered_components</code> lists

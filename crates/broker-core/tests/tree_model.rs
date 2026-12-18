@@ -826,6 +826,14 @@ fn apply(
             };
             let topic = topic.as_slice();
             let tree_result = tree.lookup(topic).map(<[u8]>::to_vec);
+            cmp(
+                "lookup_list",
+                &tree_result,
+                &tree
+                    .lookup_list(topic)
+                    .and_then(|r| tree.list(r))
+                    .map(<[u8]>::to_vec),
+            )?;
             let model_result = model.lookup(topic);
             cmp("lookup", &model_result, &tree_result)?;
             Ok(format!(
@@ -877,6 +885,17 @@ fn check_probes(
     let context = || format!("step {step}: probe sweep diverged");
     for topic in family {
         let tree_result = tree.lookup(topic).map(<[u8]>::to_vec);
+        let list_result = tree
+            .lookup_list(topic)
+            .and_then(|r| tree.list(r))
+            .map(<[u8]>::to_vec);
+        if list_result != tree_result {
+            return Err(format!(
+                "{}: lookup_list \"{}\": lookup = {tree_result:?}, list = {list_result:?}",
+                context(),
+                String::from_utf8_lossy(topic)
+            ));
+        }
         let model_result = model.lookup(topic);
         if model_result != tree_result {
             return Err(format!(

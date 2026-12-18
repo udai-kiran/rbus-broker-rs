@@ -931,3 +931,76 @@ fn s5_3_startup_internal_route_shape() {
     check_lookup(&t, b"{x}.INBOX.SUBSCRIBE", Some(&[1]));
     check_lookup(&t, b"{x}.INBOX.QUERY", Some(&[1]));
 }
+
+#[test]
+fn list_ref_matches_lookup() {
+    let mut t = RoutingTree::<u32>::new();
+    for (topic, route) in [
+        (b"A.B".as_slice(), 1),
+        (b"A.C", 2),
+        (b"T.{i}.X", 3),
+        (b"T.{i}", 5),
+    ] {
+        assert_eq!(t.add(topic, route, false), Ok(()));
+    }
+    for topic in [b"A.B".as_slice(), b"A.", b"A", b"T.1", b"T", b"Z", b"A.B.C"] {
+        assert_eq!(
+            t.lookup_list(topic).and_then(|r| t.list(r)),
+            t.lookup(topic)
+        );
+        assert_eq!(t.lookup_list(topic).is_none(), t.lookup(topic).is_none());
+    }
+}
+
+#[test]
+fn list_ref_sees_live_changes() {
+    let mut t = RoutingTree::<u32>::new();
+    assert_eq!(t.add(b"A.B", 1, false), Ok(()));
+    let h = t.lookup_list(b"A.B").unwrap();
+    assert_eq!(t.add(b"A.B", 2, false), Ok(()));
+    assert_eq!(t.list(h), Some([1, 2].as_slice()));
+    t.remove_route(1);
+    assert_eq!(t.list(h), Some([2].as_slice()));
+}
+
+#[test]
+fn list_ref_dies_when_list_destroyed_and_recreated() {
+    let mut t = RoutingTree::<u32>::new();
+    assert_eq!(t.add(b"A.B", 1, false), Ok(()));
+    assert_eq!(t.add(b"A.B.C", 2, false), Ok(()));
+    let h = t.lookup_list(b"A.B").unwrap();
+    assert_eq!(t.remove_topic_route(b"A.B", 1), Ok(()));
+    assert_eq!(t.list(h), None);
+    assert_eq!(t.add(b"A.B", 3, false), Ok(()));
+    assert_eq!(t.list(h), None);
+    assert_eq!(t.lookup(b"A.B"), Some([3].as_slice()));
+}
+
+#[test]
+fn list_ref_dies_when_node_pruned_and_slot_reused() {
+    let mut t = RoutingTree::<u32>::new();
+    assert_eq!(t.add(b"A.B", 1, false), Ok(()));
+    let h = t.lookup_list(b"A.B").unwrap();
+    t.remove_route(1);
+    assert_eq!(t.add(b"Q.R", 2, false), Ok(()));
+    assert_eq!(t.list(h), None);
+}
+
+#[test]
+fn list_ref_survives_table_redirect() {
+    let mut t = RoutingTree::<u32>::new();
+    assert_eq!(t.add(b"S", 1, false), Ok(()));
+    let h = t.lookup_list(b"S").unwrap();
+    assert_eq!(t.add(b"S.{i}", 2, false), Ok(()));
+    assert_eq!(t.lookup(b"S"), Some([2].as_slice()));
+    assert_eq!(t.list(h), Some([1].as_slice()));
+}
+
+#[test]
+fn list_ref_below_tracks_descendants() {
+    let mut t = RoutingTree::<u32>::new();
+    assert_eq!(t.add(b"A.B", 1, false), Ok(()));
+    let h = t.lookup_list(b"A.").unwrap();
+    assert_eq!(t.add(b"A.C", 2, false), Ok(()));
+    assert_eq!(t.list(h), Some([1, 2].as_slice()));
+}
