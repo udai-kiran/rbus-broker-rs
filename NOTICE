@@ -5,3 +5,10 @@ This product is an independent reimplementation of rtrouted, the message
 broker of RDK's rbus (https://github.com/rdkcentral/rbus), which is licensed
 under the Apache License, Version 2.0. The rbus sources were used as a
 protocol reference only; no rbus code is included in this product.
+
+crates/rbus-wire comes from rbus-rs
+(https://github.com/PrintPractical/rbus-rs), written by Chris Buchter and
+contributors and licensed under the Apache License, Version 2.0. It was copied
+from the fork https://github.com/udai-kiran/rbus-rs at commit
+5af7d97007650659e9ef8025b0dbe04d6cf41ecd. Its Cargo.toml and README.md were
+modified for this workspace.

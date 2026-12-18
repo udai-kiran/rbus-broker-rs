@@ -41,12 +41,11 @@ The design and port plan is `docs/PLAN.html`; read it before changing behaviour.
 - **One `Connected`, one `Closed`.** Every connection produces exactly one of
   each, in that order, however it ends. The core cleans up routes and sends the
   disconnect advisory only on `Closed`.
-- **Reuse rbus-wire** (git dependency on our rbus-rs fork at a pinned rev, until
-  an upstream release) for framing and control messages; don't re-derive the
-  codec. Broker-only encodings (cJSON-compatible replies with duplicate keys)
-  live in `rbus-broker-core::reply`.
-- Changes to `../rbus-rs` go on an rbus-rs branch and are reviewed there. Never
-  edit it as part of a broker change.
+- **Reuse rbus-wire** (`crates/rbus-wire`, taken from rbus-rs; see `NOTICE`) for
+  framing and control messages; don't re-derive the codec. Broker-only encodings
+  (cJSON-compatible replies with duplicate keys) live in
+  `rbus-broker-core::reply`.
+- Never edit `../rbus-rs` as part of a change here.
 
 ## Testing
 
@@ -103,6 +102,8 @@ human, not by workers.
 
 ## Layout
 
+- `crates/rbus-wire`: wire codecs (framing, msgpack payloads, control
+  messages) and recorded traffic fixtures. No I/O.
 - `crates/broker-core` (package `rbus-broker-core`): routing tree, state,
   handler table, and the `Core` trait with `Event` / `Action`. Sans-I/O.
 - `crates/broker-net` (package `rbus-broker-net`): tokio transport. Listeners,

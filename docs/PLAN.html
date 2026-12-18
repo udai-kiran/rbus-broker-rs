@@ -368,19 +368,19 @@ server.run().await?;                  // returns after Action::Stop
 </thead>
 <tbody>
 <tr>
-<td><code>rbus-wire</code> (git dependency on <code>udai-kiran/rbus-rs</code>, <code>rev = "5af7d97007650659e9ef8025b0dbe04d6cf41ecd"</code>)</td>
+<td><code>rbus-wire</code> (workspace crate <code>crates/rbus-wire</code>, copied from <code>udai-kiran/rbus-rs</code> at <code>5af7d97007650659e9ef8025b0dbe04d6cf41ecd</code>; see NOTICE)</td>
 <td><code>frame::{RawHeader, RawFrame, FrameDecoder, Flags}</code>, <code>control::{Route, Expression, NameList, Advisory, ResultReply, TOPIC_*}</code>, <code>Limits</code></td>
-<td>Decoding requests and encoding headers with topics kept as raw bytes. The raw types are not in the crates.io 0.0.2 release, so we use the git dependency until an upstream release has them.</td>
+<td>Decoding requests and encoding headers with topics kept as raw bytes. The raw types are not in the crates.io 0.0.2 release; the crate is now maintained here.</td>
 </tr>
 <tr>
-<td><code>rbus-testkit</code> (git dev-dependency, same fork and rev as <code>rbus-wire</code>)</td>
+<td><code>rbus-testkit</code> (planned git dev-dependency on the fork; not added yet)</td>
 <td><code>RawClient</code>, <code>Peer</code> for the interop tests</td>
-<td>It isn't published, so it can't come from crates.io. It has no <code>rbus-wire</code> dependency; we use the same fork and rev so the fixtures match the codec.</td>
+<td>It isn't published, so it can't come from crates.io. It has no <code>rbus-wire</code> dependency. Removing rbus-rs would mean moving or replacing it first.</td>
 </tr>
 <tr>
 <td>rbus-wire's recorded fixtures (<code>tests/fixtures/*.jsonl</code>)</td>
 <td>Replay conformance oracle (section 7)</td>
-<td>They hold real <code>to_broker</code> and <code>from_broker</code> frames from C <code>rtrouted</code>. We use them from the fork at the pinned rev, not by copying them. The replay test finds them through <code>cargo metadata --offline --locked --filter-platform &lt;host&gt;</code>: rbus-wire's <code>manifest_path</code>, plus <code>tests/fixtures</code>. Cargo.lock is the only pin. <code>RBUS_WIRE_FIXTURES</code> overrides the path; if neither works, the test fails loudly (section 10).</td>
+<td>They hold real <code>to_broker</code> and <code>from_broker</code> frames from C <code>rtrouted</code>. They live in the workspace with the codec. The replay test finds them through <code>cargo metadata --offline --locked --filter-platform &lt;host&gt;</code>: rbus-wire's <code>manifest_path</code>, plus <code>tests/fixtures</code>. <code>RBUS_WIRE_FIXTURES</code> overrides the path; if neither works, the test fails loudly (section 10).</td>
 </tr>
 </tbody>
 </table>
@@ -999,13 +999,12 @@ M2. D16 and D17 were found while porting dispatch (M2) and are tested in
 <hr>
 <h2 id="10-open-questions-and-risks">10. Open questions and risks</h2>
 <ol>
-<li><strong>Fixture access.</strong> rbus-testkit and the fixtures come from our fork of rbus-rs
-   (upstream is <code>PrintPractical/rbus-rs</code>), as a git dev-dependency or submodule pinned
-   to the same rev as <code>rbus-wire</code> (3.6). That ties CI to the fork. The alternative is to record our own fixtures
-   with <code>rbus-record</code> in M5. <strong>Settled in M2:</strong> the replay test locates rbus-wire's
+<li><strong>Fixture access.</strong> The fixtures moved into the workspace with
+   <code>rbus-wire</code> (3.6). <code>rbus-testkit</code> and the rbus-rs interop suite (M4 to M6)
+   still come from our fork of rbus-rs (upstream is <code>PrintPractical/rbus-rs</code>).
+   <strong>Settled in M2:</strong> the replay test locates rbus-wire's
    source through <code>cargo metadata --offline --locked --filter-platform &lt;host&gt;</code> (without the
-   platform filter, offline metadata fails on dependencies that were never fetched), so Cargo.lock
-   is the only pin and there is no submodule. <code>RBUS_WIRE_FIXTURES</code> overrides the path. A
+   platform filter, offline metadata fails on dependencies that were never fetched). <code>RBUS_WIRE_FIXTURES</code> overrides the path. A
    missing directory fails the test loudly (3.6, 7.3).</li>
 <li><strong>Reply byte-exactness beyond the fixtures.</strong> For paths with no recording
    (diag never replies; bad-input error replies), we rely on reading cJSON's
@@ -1100,7 +1099,7 @@ M2. D16 and D17 were found while porting dispatch (M2) and are tested in
    <li><em>M4:</em> D6: <code>-r</code> adds a <code>&gt;</code> route that <code>_registered_components</code> lists
      (<code>rtrouted.c:2031</code>, <code>:997</code>).</li>
    </ul></li>
-<li><strong>Raw topic bytes: resolved.</strong> We add raw-topic types to <code>rbus-wire</code>
-   on an rbus-rs branch, so header topics are forwarded as C forwards them (3.6, 5.3).</li>
+<li><strong>Raw topic bytes: resolved.</strong> We added raw-topic types to <code>rbus-wire</code>
+   (on an rbus-rs branch, before the crate moved here), so header topics are forwarded as C forwards them (3.6, 5.3).</li>
 </ol>
 </main></div></body></html>

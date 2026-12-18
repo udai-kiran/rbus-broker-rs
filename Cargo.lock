@@ -175,9 +175,9 @@ version = "0.0.0"
 [[package]]
 name = "rbus-wire"
 version = "0.0.2"
-source = "git+https://github.com/udai-kiran/rbus-rs?rev=5af7d97007650659e9ef8025b0dbe04d6cf41ecd#5af7d97007650659e9ef8025b0dbe04d6cf41ecd"
 dependencies = [
  "bytes",
+ "proptest",
  "rmp",
  "serde",
  "serde_json",

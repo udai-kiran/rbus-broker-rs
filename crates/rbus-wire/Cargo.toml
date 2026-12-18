@@ -1,0 +1,26 @@
+# Modified from rbus-rs for the rbus-broker-rs workspace; see ../../NOTICE.
+[package]
+name = "rbus-wire"
+description = "RBUS (rtrouted) wire protocol codecs: framing, msgpack payloads, value records. No I/O."
+version = "0.0.2"
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
+keywords = ["rdk", "rbus", "rtrouted", "tr-181", "ipc"]
+categories = ["network-programming", "asynchronous", "embedded"]
+publish.workspace = true
+readme = "README.md"
+
+[dependencies]
+bytes = { workspace = true, features = ["serde"] }
+rmp.workspace = true
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+
+[lints]
+workspace = true
