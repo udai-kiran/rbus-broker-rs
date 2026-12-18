@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/broker-core", "crates/broker-net", "crates/rtrouted-rs", "crates/rbus-wire"]
+members = ["crates/broker-core", "crates/broker-net", "crates/rtrouted-rs", "crates/rbus-wire", "crates/transport-api"]
 
 [workspace.package]
 version = "0.0.0"
@@ -11,6 +11,7 @@ repository = "https://github.com/udai-kiran/rbus-broker-rs"
 publish = false
 
 [workspace.dependencies]
+rbus-transport-api = { path = "crates/transport-api" }
 rbus-wire = { path = "crates/rbus-wire" }
 bytes = "1"
 rmp = "0.8"

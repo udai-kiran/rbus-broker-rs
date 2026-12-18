@@ -51,6 +51,8 @@ jobs:
         run: cargo test --workspace --all-features
       - name: coverage (broker-core)
         run: cargo llvm-cov -p rbus-broker-core --all-features --fail-under-lines 90
+      - name: coverage (transport-api)
+        run: cargo llvm-cov -p rbus-transport-api --all-features --fail-under-lines 90
       - name: doc
         run: cargo doc --workspace --no-deps --all-features
         env:

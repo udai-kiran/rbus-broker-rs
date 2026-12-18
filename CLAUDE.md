@@ -26,9 +26,9 @@ The design and port plan is `docs/PLAN.html`; read it before changing behaviour.
   Handlers are pure: `(state, event) -> actions`. The broker is reached only
   through the `Core` trait (`rbus-broker-core::api`, plan section 3.3).
 - **`rbus-broker-net` has no broker logic.** It owns sockets, tasks and queues,
-  and is generic over `C: Core`. It names nothing from `rbus-broker-core` except
-  the `api` module. Routing, replies and advisories never appear in it.
-- **One synchronous callback.** The transport calls `Core::handle` from one task
+  and is generic over `rbus_transport_api::Handler`. It names nothing from
+  `rbus-broker-core`. Routing, replies and advisories never appear in it.
+- **One synchronous callback.** The transport calls `Handler::handle` from one task
   only, in arrival order. `handle` never blocks or awaits. Don't add per-socket
   callbacks or async callbacks.
 - **State has one owner.** All routing state lives in one struct, behind a narrow
@@ -67,8 +67,8 @@ The design and port plan is `docs/PLAN.html`; read it before changing behaviour.
 - **The transport is tested with stub cores** (an echo core, a core that sends
   to a client that never reads, and so on) over real sockets, never with the
   real broker. See the plan, section 7.5.
-- Coverage gate: 90 % lines on `rbus-broker-core` and `rbus-broker-net`, each
-  enforced in CI (`cargo llvm-cov -p <crate> --fail-under-lines 90`) from the
+- Coverage gate: 90 % lines on `rbus-broker-core`, `rbus-transport-api` and
+  `rbus-broker-net`, each enforced in CI (`cargo llvm-cov -p <crate> --fail-under-lines 90`) from the
   milestone that gives the crate code: M1 for core, M3a for net.
 - Never weaken or delete a test to make CI pass. If a test is wrong, say why.
 
@@ -108,8 +108,11 @@ list shows what is in the tree now.
 
 - `crates/rbus-wire`: wire codecs (framing, msgpack payloads, control
   messages) and recorded traffic fixtures. No I/O.
+- `crates/transport-api` (package `rbus-transport-api`): the `Handler` trait with
+  `Event` / `Action`, and the peer and client types. No tokio, no I/O.
 - `crates/broker-core` (package `rbus-broker-core`): routing tree, state,
-  handler table, and the `Core` trait with `Event` / `Action`. Sans-I/O.
+  handler table, and `api`, which re-exports the interface (`Handler` as `Core`)
+  and defines `Effect`. Sans-I/O.
 - `crates/broker-net` (package `rbus-broker-net`): tokio transport. Listeners,
   reader/writer tasks, the core task, queue policy, effects channel.
 - `crates/rtrouted-rs` (package `rbus-broker`): the binary `rtrouted-rs`. CLI,
