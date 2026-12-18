@@ -1,0 +1,1388 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>rbus use cases</title>
+<style>
+:root {
+  --bg:#fbfaf7; --fg:#1f2328; --muted:#5b6470; --line:#dcd8cf; --card:#fff;
+  --accent:#9a3412; --accent-soft:#fdf0e6; --gap:#b42318; --gap-soft:#fdecea; --ok:#146c43; --ok-soft:#e6f4ec;
+  --code:#f3f1ec;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg:#17181a; --fg:#e6e3dc; --muted:#a09b90; --line:#33322e; --card:#1e1f21;
+    --accent:#f0a36b; --accent-soft:#2b2119; --gap:#f1998f; --gap-soft:#2c1a18; --ok:#7bd1a3; --ok-soft:#14261d; --code:#26272a; }
+}
+* { box-sizing:border-box; }
+body { margin:0; background:var(--bg); color:var(--fg);
+  font:16px/1.6 -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif; }
+.wrap { display:grid; grid-template-columns:290px minmax(0,1fr); gap:40px; max-width:1320px; margin:0 auto; padding:28px 24px 80px; }
+nav { position:sticky; top:16px; align-self:start; max-height:calc(100vh - 32px); overflow:auto;
+  border-right:1px solid var(--line); padding-right:16px; font-size:13.5px; }
+nav strong { display:block; margin-bottom:8px; color:var(--muted); text-transform:uppercase; letter-spacing:.06em; font-size:11.5px; }
+nav ul { list-style:none; margin:0; padding-left:0; }
+nav ul ul { padding-left:12px; border-left:1px solid var(--line); margin:2px 0 6px 4px; }
+nav li { margin:1px 0; }
+nav a { color:var(--fg); text-decoration:none; display:block; padding:1px 4px; border-radius:4px; }
+nav a:hover { background:var(--accent-soft); color:var(--accent); }
+main { min-width:0; }
+h1 { font-size:2rem; line-height:1.2; margin:.2em 0 .4em; }
+h2 { font-size:1.45rem; margin:2.2em 0 .6em; padding-bottom:.25em; border-bottom:2px solid var(--line); }
+h3 { font-size:1.12rem; margin:2em 0 .5em; padding:.45em .7em; background:var(--card);
+  border:1px solid var(--line); border-left:4px solid var(--accent); border-radius:6px; scroll-margin-top:12px; }
+h4 { font-size:1rem; margin:1.4em 0 .3em; color:var(--muted); }
+p, li { max-width:78ch; }
+a { color:var(--accent); }
+a.uc { text-decoration:none; font-weight:600; font-variant-numeric:tabular-nums; border-bottom:1px dotted var(--accent); }
+code { background:var(--code); padding:.08em .35em; border-radius:4px; font:0.9em ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+pre { background:var(--code); padding:12px 14px; border-radius:8px; overflow:auto; border:1px solid var(--line); }
+pre code { background:none; padding:0; }
+table { border-collapse:collapse; width:100%; margin:1em 0; font-size:14.5px; background:var(--card);
+  border:1px solid var(--line); border-radius:8px; display:block; overflow-x:auto; }
+th, td { border:1px solid var(--line); padding:6px 10px; text-align:left; vertical-align:top; }
+th { background:var(--accent-soft); font-weight:650; white-space:nowrap; }
+td code { white-space:nowrap; }
+ul, ol { padding-left:1.4em; }
+li > ul, li > ol { margin:.25em 0; }
+strong.gap { color:var(--gap); }
+.chk { font-size:.7rem; font-weight:700; letter-spacing:.04em; text-transform:uppercase; color:var(--ok);
+  background:var(--ok-soft); padding:2px 7px; border-radius:99px; vertical-align:middle; margin-left:6px; white-space:nowrap; }
+.banner { background:var(--accent-soft); border:1px solid var(--line); border-left:4px solid var(--accent);
+  padding:10px 14px; border-radius:6px; margin:0 0 1.2em; font-size:14.5px; }
+@media (max-width:900px) { .wrap { grid-template-columns:1fr; } nav { position:static; max-height:none; border-right:0;
+  border-bottom:1px solid var(--line); padding-bottom:12px; } }
+@media print { nav { display:none; } .wrap { display:block; } h3 { break-after:avoid; } body { background:#fff; color:#000; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+<nav><strong>Contents</strong><div class="toc">
+<ul>
+<li><a href="#0-how-to-read-this-document">0. How to read this document</a><ul>
+<li><a href="#01-purpose">0.1 Purpose</a></li>
+<li><a href="#02-reference-and-evidence">0.2 Reference and evidence</a></li>
+<li><a href="#03-terms">0.3 Terms</a></li>
+<li><a href="#04-the-three-layers">0.4 The three layers</a></li>
+<li><a href="#05-use-case-template">0.5 Use case template</a></li>
+</ul>
+</li>
+<li><a href="#1-actors-and-system-context">1. Actors and system context</a></li>
+<li><a href="#2-use-case-catalogue">2. Use case catalogue</a></li>
+<li><a href="#3-group-a-platform-lifecycle">3. Group A: platform lifecycle</a><ul>
+<li><a href="#uc-01-start-the-broker">UC-01 Start the broker</a></li>
+<li><a href="#uc-02-stop-the-broker">UC-02 Stop the broker</a></li>
+<li><a href="#uc-03-supervise-the-broker">UC-03 Supervise the broker</a></li>
+</ul>
+</li>
+<li><a href="#4-group-b-connection-and-registration">4. Group B: connection and registration</a><ul>
+<li><a href="#uc-04-open-a-connection">UC-04 Open a connection</a></li>
+<li><a href="#uc-05-register-data-elements">UC-05 Register data elements</a></li>
+<li><a href="#uc-06-unregister-and-close">UC-06 Unregister and close</a></li>
+<li><a href="#uc-07-a-connected-process-dies">UC-07 A connected process dies</a></li>
+<li><a href="#uc-08-the-broker-restarts-checked">UC-08 The broker restarts [checked]</a></li>
+</ul>
+</li>
+<li><a href="#5-group-c-data-access">5. Group C: data access</a><ul>
+<li><a href="#uc-09-get-one-value">UC-09 Get one value</a></li>
+<li><a href="#uc-10-get-a-partial-path-or-wildcard">UC-10 Get a partial path or wildcard</a></li>
+<li><a href="#uc-11-set-values">UC-11 Set values</a></li>
+<li><a href="#uc-12-coordinated-set-through-a-session">UC-12 Coordinated set through a session</a></li>
+<li><a href="#uc-13-call-a-method">UC-13 Call a method</a></li>
+<li><a href="#uc-14-call-a-method-asynchronously">UC-14 Call a method asynchronously</a></li>
+<li><a href="#uc-15-the-provider-is-absent">UC-15 The provider is absent</a></li>
+<li><a href="#uc-16-the-provider-is-slow-or-stuck">UC-16 The provider is slow or stuck</a></li>
+</ul>
+</li>
+<li><a href="#6-group-d-tables">6. Group D: tables</a><ul>
+<li><a href="#uc-17-add-a-row">UC-17 Add a row</a></li>
+<li><a href="#uc-18-remove-a-row">UC-18 Remove a row</a></li>
+<li><a href="#uc-19-provider-owned-rows">UC-19 Provider-owned rows</a></li>
+</ul>
+</li>
+<li><a href="#7-group-e-events">7. Group E: events</a><ul>
+<li><a href="#uc-20-subscribe-to-a-general-event">UC-20 Subscribe to a general event</a></li>
+<li><a href="#uc-21-value-change-events">UC-21 Value-change events</a></li>
+<li><a href="#uc-22-filtered-subscription">UC-22 Filtered subscription</a></li>
+<li><a href="#uc-23-interval-and-duration">UC-23 Interval and duration</a></li>
+<li><a href="#uc-24-a-provider-restarts-and-subscriptions-return">UC-24 A provider restarts and subscriptions return</a></li>
+<li><a href="#uc-25-a-subscriber-crashes-checked">UC-25 A subscriber crashes [checked]</a></li>
+<li><a href="#uc-26-subscribe-asynchronously-with-retry">UC-26 Subscribe asynchronously, with retry</a></li>
+<li><a href="#uc-27-initial-value-on-subscribe">UC-27 Initial value on subscribe</a></li>
+<li><a href="#uc-28-table-row-events">UC-28 Table row events</a></li>
+<li><a href="#uc-29-unsubscribe">UC-29 Unsubscribe</a></li>
+</ul>
+</li>
+<li><a href="#8-group-f-discovery">8. Group F: discovery</a></li>
+<li><a href="#9-group-g-operations">9. Group G: operations</a><ul>
+<li><a href="#uc-34-diagnostics">UC-34 Diagnostics</a></li>
+<li><a href="#uc-35-traffic-monitor">UC-35 Traffic monitor</a></li>
+<li><a href="#uc-36-add-a-listener-at-runtime">UC-36 Add a listener at runtime</a></li>
+<li><a href="#uc-37-interactive-tool">UC-37 Interactive tool</a></li>
+</ul>
+</li>
+<li><a href="#10-group-h-variants">10. Group H: variants</a><ul>
+<li><a href="#uc-38-tcp-clients">UC-38 TCP clients</a></li>
+<li><a href="#uc-39-encrypted-transport-out-of-scope-for-v1">UC-39 Encrypted transport (out of scope for v1)</a></li>
+</ul>
+</li>
+<li><a href="#10b-group-i-clients-that-use-the-broker-without-the-data-model">10b. Group I: clients that use the broker without the data model</a><ul>
+<li><a href="#uc-40-publish-and-subscribe-raw-messages-rbusmessage_">UC-40 Publish and subscribe raw messages (rbusMessage_*)</a></li>
+<li><a href="#uc-41-request-and-response-by-topic-rtconnection">UC-41 Request and response by topic (rtConnection)</a></li>
+<li><a href="#uc-42-events-by-topic-with-aliases-and-listener-expressions">UC-42 Events by topic, with aliases and listener expressions</a></li>
+</ul>
+</li>
+<li><a href="#11-cross-cutting-facts">11. Cross-cutting facts</a><ul>
+<li><a href="#111-what-the-broker-does-not-do">11.1 What the broker does not do</a></li>
+<li><a href="#112-limits-and-defaults-that-affect-behaviour">11.2 Limits and defaults that affect behaviour</a></li>
+<li><a href="#113-files-and-names">11.3 Files and names</a></li>
+<li><a href="#114-which-layer-owns-what">11.4 Which layer owns what</a></li>
+<li><a href="#115-programs-that-read-broker-visible-behaviour">11.5 Programs that read broker-visible behaviour</a></li>
+</ul>
+</li>
+<li><a href="#12-observed-gaps-collected">12. Observed gaps, collected</a></li>
+<li><a href="#13-open-questions-for-part-2-component-design">13. Open questions for part 2 (component design)</a></li>
+<li><a href="#14-what-this-document-has-not-covered">14. What this document has not covered</a></li>
+</ul>
+</div>
+</nav>
+<main>
+<div class="banner">Generated from <code>01-use-cases.md</code> by <code>build_html.py</code>. Edit the Markdown, not this page.</div>
+<h1 id="rbus-use-cases">rbus use cases</h1>
+<p>Status: <strong>draft 1</strong> for review. Part 1 of the design-first work: use cases only. The component
+design (part 2), the wire and behaviour contract (part 3) and the Rust component design (part 4)
+follow from this document and are not written yet.</p>
+<p>Audience: this file is for agents and engineers working on the Rust port. A rendered copy for
+people is <code>01-use-cases.html</code>; it is generated from this file, so edit only this one.</p>
+<h2 id="0-how-to-read-this-document">0. How to read this document</h2>
+<h3 id="01-purpose">0.1 Purpose</h3>
+<p>Describe what rbus is <strong>for</strong>: who uses it, what they do, what must happen, and what goes wrong. It
+describes the system as observed at the reference version. It does <strong>not</strong> describe how the C code
+is structured, and it does <strong>not</strong> decide what the Rust port keeps. Where the C system behaves
+badly, the use case records it as an <em>observed gap</em> so part 2 and part 3 can decide.</p>
+<h3 id="02-reference-and-evidence">0.2 Reference and evidence</h3>
+<ul>
+<li>Reference: rdkcentral/rbus at commit <code>4d7b2fd</code> (v2.14.0-16), read from <code>../rbus</code>.</li>
+<li>Evidence is cited as <code>rbus &lt;path&gt;:&lt;line&gt;</code>, with <code>&lt;path&gt;</code> relative to the rbus repository root. In an <strong>Evidence:</strong> line the word <code>rbus</code> is written once, at the start, and applies to every path after it. All lines are at that commit.</li>
+<li>Facts were gathered by three read-only fact sweeps (public API, broker, lifecycle). The two
+  findings that most change the design were re-read in the source by the author of this document
+  (<a class="uc" href="#uc-08-the-broker-restarts-checked">UC-08</a> and <a class="uc" href="#uc-25-a-subscriber-crashes-checked">UC-25</a>; marked <span class="chk">checked in source</span>). Everything else is cited but not independently re-read.</li>
+<li>Nothing here has been confirmed by running a C broker. Behaviour labelled "observed" means
+  "the code says so".</li>
+</ul>
+<h3 id="03-terms">0.3 Terms</h3>
+<table>
+<thead>
+<tr>
+<th>Term</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Broker</strong></td>
+<td><code>rtrouted</code>, the daemon that routes frames between connected processes.</td>
+</tr>
+<tr>
+<td><strong>Component</strong></td>
+<td>A named logical bus connection opened with <code>rbus_open</code>. A process can hold up to 16.</td>
+</tr>
+<tr>
+<td><strong>Provider</strong></td>
+<td>A component that registers data elements and answers requests.</td>
+</tr>
+<tr>
+<td><strong>Consumer</strong></td>
+<td>A component that reads, writes, calls methods or subscribes. One component can be both.</td>
+</tr>
+<tr>
+<td><strong>Element</strong></td>
+<td>A named item in the data model: property, table, event (<code>Name!</code>) or method (<code>Name()</code>).</td>
+</tr>
+<tr>
+<td><strong>Inbox</strong></td>
+<td>A component's private reply topic, <code>rbus.&lt;progname&gt;.INBOX.&lt;pid&gt;</code>.</td>
+</tr>
+<tr>
+<td><strong>Route</strong></td>
+<td>A mapping in the broker from a topic expression to (client, client route id).</td>
+</tr>
+<tr>
+<td><strong>Advisory</strong></td>
+<td>A broker-originated notice on <code>_RTROUTED.ADVISORY</code> (client connected or disconnected).</td>
+</tr>
+<tr>
+<td><strong>Layer</strong></td>
+<td>rtmessage (frames, broker, connection), rbuscore (RPC, registration, events), rbus (data model API). See 0.4.</td>
+</tr>
+</tbody>
+</table>
+<h3 id="04-the-three-layers">0.4 The three layers</h3>
+<table>
+<thead>
+<tr>
+<th>Layer</th>
+<th>Source</th>
+<th>Owns</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>rtmessage</td>
+<td><code>src/rtmessage/</code></td>
+<td>Frame format, the broker, the routing tree, the client connection (reader and callback threads, reconnect).</td>
+</tr>
+<tr>
+<td>rbuscore</td>
+<td><code>src/core/</code></td>
+<td>Component registration, RPC envelope (get, set, rpc, subscribe), discovery calls, event fan-out to subscribers.</td>
+</tr>
+<tr>
+<td>rbus</td>
+<td><code>src/rbus/</code></td>
+<td>The data-model API: typed values and properties, element tree, tables, subscriptions with filters, interval and value-change detection, sessions, timeouts.</td>
+</tr>
+</tbody>
+</table>
+<p>The broker belongs to the lowest layer but is shaped by what the two layers above send it. Each use
+case below names the layer that owns each step, because part 2 needs that split.</p>
+<h3 id="05-use-case-template">0.5 Use case template</h3>
+<p>Every use case has: <strong>Outcome</strong> (what a client or operator can observe, stated without C internals;
+this is the part part 2 designs against), <strong>Actors</strong>, <strong>Trigger</strong>, <strong>Preconditions</strong>, <strong>Reference flow (C)</strong>
+(numbered; the owning layer in brackets; how the C code does it, kept so the port can be checked, not as a
+requirement), <strong>Failure paths</strong>, <strong>Postconditions</strong>, <strong>Broker's part</strong> (what the broker does or does
+not do), <strong>Observed gaps</strong> (where C falls short of the stated goal), and <strong>Evidence</strong>.</p>
+<h2 id="1-actors-and-system-context">1. Actors and system context</h2>
+<table>
+<thead>
+<tr>
+<th>Actor</th>
+<th>Role</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Provider component</td>
+<td>Registers elements and handlers; publishes events.</td>
+</tr>
+<tr>
+<td>Consumer component</td>
+<td>Gets, sets, calls methods, subscribes, discovers.</td>
+</tr>
+<tr>
+<td><code>rtrouted</code></td>
+<td>The broker. One per device, normally.</td>
+</tr>
+<tr>
+<td><code>rbus_session_mgr</code></td>
+<td>Standalone daemon that hands out a session id for coordinated sets. It is itself an rbus provider.</td>
+</tr>
+<tr>
+<td>Operator or tool</td>
+<td><code>rbuscli</code>, <code>rtrouted_diag</code>, scripts. Uses the public API and the diag topic.</td>
+</tr>
+<tr>
+<td>Raw-topic client</td>
+<td>A process that sends and receives frames by topic with no data model: the <code>rbusMessage_*</code> pub/sub calls, or the <code>rtConnection_*</code> API directly (<code>rtsend</code>, <code>rtsub</code>, <code>sample_super</code>, the <code>sampleapps/rtmessage</code> programs, <code>utils/dataProvider</code>). It is the broker's most direct user.</td>
+</tr>
+<tr>
+<td>Init system</td>
+<td>Starts and monitors the broker and session manager (systemd units, or an rcS script).</td>
+</tr>
+<tr>
+<td>Heartbeat monitor</td>
+<td>A timer runs <code>rtrouted_diag heartbeat</code> and triggers a monitor unit on failure.</td>
+</tr>
+</tbody>
+</table>
+<pre><code class="language-text"> +-----------+      +-----------+      +-------------+
+ | consumer  |      | provider  |      | rbuscli etc |
+ | process   |      | process   |      |             |
+ +-----+-----+      +-----+-----+      +------+------+
+       | unix or tcp      | unix or tcp       |
+       +---------+--------+-------------------+
+                 v
+          +-------------+         +--------------------+
+          |  rtrouted   |&lt;--------+ rbus_session_mgr   |
+          | route table |  (a provider like any other)  |
+          +-------------+
+   files: /tmp/rtrouted.pid  /tmp/.rbus/&lt;pid&gt;_&lt;id&gt;  /tmp/rbus_subs_&lt;component&gt;
+          /tmp/rtrouted_traffic_monitor
+</code></pre>
+<p>The broker never talks to the data model. It routes frames by topic name. Everything about
+elements, types, tables and events is a convention between the layers above it.</p>
+<h2 id="2-use-case-catalogue">2. Use case catalogue</h2>
+<table>
+<thead>
+<tr>
+<th>Group</th>
+<th>Use cases</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>A. Platform lifecycle</td>
+<td><a class="uc" href="#uc-01-start-the-broker">UC-01</a> start broker; <a class="uc" href="#uc-02-stop-the-broker">UC-02</a> stop broker; <a class="uc" href="#uc-03-supervise-the-broker">UC-03</a> supervise broker</td>
+</tr>
+<tr>
+<td>B. Connection</td>
+<td><a class="uc" href="#uc-04-open-a-connection">UC-04</a> open connection; <a class="uc" href="#uc-05-register-data-elements">UC-05</a> register elements; <a class="uc" href="#uc-06-unregister-and-close">UC-06</a> unregister and close; <a class="uc" href="#uc-07-a-connected-process-dies">UC-07</a> peer crashes; <a class="uc" href="#uc-08-the-broker-restarts-checked">UC-08</a> broker restarts</td>
+</tr>
+<tr>
+<td>C. Data access</td>
+<td><a class="uc" href="#uc-09-get-one-value">UC-09</a> get one value; <a class="uc" href="#uc-10-get-a-partial-path-or-wildcard">UC-10</a> get partial path or wildcard; <a class="uc" href="#uc-11-set-values">UC-11</a> set values; <a class="uc" href="#uc-12-coordinated-set-through-a-session">UC-12</a> coordinated set (session); <a class="uc" href="#uc-13-call-a-method">UC-13</a> call a method; <a class="uc" href="#uc-14-call-a-method-asynchronously">UC-14</a> asynchronous method; <a class="uc" href="#uc-15-the-provider-is-absent">UC-15</a> provider absent; <a class="uc" href="#uc-16-the-provider-is-slow-or-stuck">UC-16</a> provider slow</td>
+</tr>
+<tr>
+<td>D. Tables</td>
+<td><a class="uc" href="#uc-17-add-a-row">UC-17</a> add a row; <a class="uc" href="#uc-18-remove-a-row">UC-18</a> remove a row; <a class="uc" href="#uc-19-provider-owned-rows">UC-19</a> provider-owned rows</td>
+</tr>
+<tr>
+<td>E. Events</td>
+<td><a class="uc" href="#uc-20-subscribe-to-a-general-event">UC-20</a> general event; <a class="uc" href="#uc-21-value-change-events">UC-21</a> value-change; <a class="uc" href="#uc-22-filtered-subscription">UC-22</a> filtered subscription; <a class="uc" href="#uc-23-interval-and-duration">UC-23</a> interval and duration; <a class="uc" href="#uc-24-a-provider-restarts-and-subscriptions-return">UC-24</a> provider restart restores subscriptions; <a class="uc" href="#uc-25-a-subscriber-crashes-checked">UC-25</a> subscriber crashes; <a class="uc" href="#uc-26-subscribe-asynchronously-with-retry">UC-26</a> asynchronous subscribe; <a class="uc" href="#uc-27-initial-value-on-subscribe">UC-27</a> initial value; <a class="uc" href="#uc-28-table-row-events">UC-28</a> table row events; <a class="uc" href="#uc-29-unsubscribe">UC-29</a> unsubscribe</td>
+</tr>
+<tr>
+<td>F. Discovery</td>
+<td>UC-30 which component owns these elements; UC-31 enumerate elements; UC-32 list components; UC-33 wildcard destinations</td>
+</tr>
+<tr>
+<td>G. Operations</td>
+<td><a class="uc" href="#uc-34-diagnostics">UC-34</a> diagnostics; <a class="uc" href="#uc-35-traffic-monitor">UC-35</a> traffic monitor; <a class="uc" href="#uc-36-add-a-listener-at-runtime">UC-36</a> runtime listener; <a class="uc" href="#uc-37-interactive-tool">UC-37</a> interactive tool</td>
+</tr>
+<tr>
+<td>H. Variants</td>
+<td><a class="uc" href="#uc-38-tcp-clients">UC-38</a> TCP clients; <a class="uc" href="#uc-39-encrypted-transport-out-of-scope-for-v1">UC-39</a> encrypted transport (out of scope for v1)</td>
+</tr>
+<tr>
+<td>I. Raw-topic clients</td>
+<td><a class="uc" href="#uc-40-publish-and-subscribe-raw-messages-rbusmessage_">UC-40</a> publish and subscribe raw messages; <a class="uc" href="#uc-41-request-and-response-by-topic-rtconnection">UC-41</a> request and response by topic; <a class="uc" href="#uc-42-events-by-topic-with-aliases-and-listener-expressions">UC-42</a> events by topic, with aliases and expressions</td>
+</tr>
+</tbody>
+</table>
+<h2 id="3-group-a-platform-lifecycle">3. Group A: platform lifecycle</h2>
+<h3 id="uc-01-start-the-broker">UC-01 Start the broker</h3>
+<p><strong>Outcome:</strong> Clients can connect at every configured address; a second broker on the same host refuses to run; a broker that could not bind its addresses is detectable. (C: a broker with no listener keeps running silently, G7.)</p>
+<ul>
+<li><strong>Actors:</strong> init system; <code>rtrouted</code>.</li>
+<li><strong>Trigger:</strong> boot, or a restart by the init system.</li>
+<li><strong>Preconditions:</strong> <code>/tmp</code> writable. No other <code>rtrouted</code> holds the pid lock.</li>
+<li><strong>Reference flow (C):</strong>
+  1. [broker] Open <code>/tmp/rtrouted.pid</code> and take a non-blocking exclusive lock; a second instance exits with code 12.
+  2. [broker] Create <code>/tmp/.rbus</code> (mode 0755); failure is only a warning.
+  3. [broker] Register the internal control route on six topics: <code>_RTROUTED.INBOX.SUBSCRIBE</code>, <code>_RTROUTED.INBOX.QUERY</code>, <code>_registered_components</code>, <code>_enumerate_elements</code>, <code>_trace_origin_object</code>, <code>_RTROUTED.INBOX.DIAG</code>.
+  4. [broker] Read options. Unless <code>-f</code>, daemonize.
+  5. [broker] If <code>/etc/rtrouted.conf</code> exists, read listeners and log level from it and ignore <code>-s</code>; otherwise bind the <code>-s</code> URIs, defaulting to <code>unix:///tmp/rtrouted</code>.
+  6. [broker] Enable the traffic monitor if <code>/nvram/rtrouted_traffic_monitor</code> exists.
+  7. [broker] Serve: wait on all listeners and clients with a 10 s timeout, forever.</li>
+<li><strong>Failure paths:</strong></li>
+<li>Pid file cannot be opened: the process prints a message and exits <strong>0</strong>.</li>
+<li>A bind fails: the failure is ignored and the broker keeps running with fewer or no listeners. TCP bind retries (18 times, 10 s apart, or forever for the second and later config listeners); a unix bind is tried once.</li>
+<li>Config file present but unparsable: exit 1.</li>
+<li><strong>Postconditions:</strong> the broker accepts connections on every listener that bound.</li>
+<li><strong>Broker's part:</strong> all of it.</li>
+<li><strong class="gap">Observed gaps:</strong></li>
+<li>A broker with no working listener keeps running and looks healthy.</li>
+<li>The <code>-d</code> flag disables <code>TCP_NODELAY</code> although its help says "Enabled debugging". The help text also omits <code>-c</code>.</li>
+<li>The listener array holds 5 entries but nothing stops a sixth <code>-s</code> from overflowing it.</li>
+<li><strong>Evidence:</strong> rbus src/rtmessage/rtrouted.c:1940-2093; src/rtmessage/rtrouteBase.c:53-151; src/rtmessage/rtrouteBase.h:23.; src/rtmessage/rtrouted.c:1973-1978</li>
+</ul>
+<h3 id="uc-02-stop-the-broker">UC-02 Stop the broker</h3>
+<p><strong>Outcome:</strong> An operator can stop the broker and start it again on the same addresses. (C: stop by signal skips all cleanup, G5.)</p>
+<ul>
+<li><strong>Actors:</strong> operator or init system; <code>rtrouted</code>.</li>
+<li><strong>Trigger:</strong> the diag <code>shutdown</code> command (a privileged peer), or a signal.</li>
+<li><strong>Reference flow (C), diag:</strong>
+  1. [broker] Set the run flag to false; the loop exits.
+  2. [broker] Free listeners, clients, routes, tree; release the pid lock; exit 0.</li>
+<li><strong>Reference flow (C), signal:</strong> the process dies at once; no cleanup runs.</li>
+<li><strong>Failure paths:</strong> none defined.</li>
+<li><strong>Postconditions:</strong> all client sockets close when the process exits. No disconnect advisories are sent.</li>
+<li><strong class="gap">Observed gaps:</strong></li>
+<li>The broker installs no signal handlers. SIGTERM from the init system skips all cleanup, and the pid file and unix socket remain until the next start (the RDK-V unit removes <code>/tmp/rtrouted*</code> after stop).</li>
+<li>Even the graceful path closes no file descriptors explicitly and tells no client.</li>
+<li>The broker cannot tell clients it is going away, so they discover it from a read failure (<a class="uc" href="#uc-08-the-broker-restarts-checked">UC-08</a>).</li>
+<li><strong>Evidence:</strong> rbus src/rtmessage/rtrouted.c:1351-1354, 2171-2184; conf/rbus_rdkv.conf:24.</li>
+</ul>
+<h3 id="uc-03-supervise-the-broker">UC-03 Supervise the broker</h3>
+<p><strong>Outcome:</strong> An external monitor can tell whether the broker is accepting connections and act when it is not.</p>
+<ul>
+<li><strong>Actors:</strong> init system; heartbeat timer; monitor unit.</li>
+<li><strong>Reference flow (C):</strong>
+  1. [init] <code>rbus.service</code> starts <code>rtrouted</code>. It is <code>Type=forking</code> with <code>Restart=no</code>; the RDK-V fragment sets <code>Restart=always</code> and <code>After=nvram.service</code>.
+  2. [init] A timer starts 6 minutes after boot, then every 2 minutes, and runs <code>rtrouted_diag heartbeat</code>.
+  3. [diag client] Connects as <code>rt_diag</code>, sends the heartbeat command. The broker logs "running fine" at debug level. <strong>It sends no reply.</strong>
+  4. [init] If the command fails (cannot connect or times out), a monitor unit runs <code>/lib/rdk/rbus_termination_handler.sh</code> if present.</li>
+<li><strong>Failure paths:</strong> a hung broker is detected only by the heartbeat client failing to connect or by its own timeout.</li>
+<li><strong>Broker's part:</strong> accept the connection and log a line. Heartbeat is the only diag command with no credential check beyond the <code>rt_diag.</code> inbox prefix.</li>
+<li><strong class="gap">Observed gaps:</strong> the heartbeat proves only that the broker accepts a connection and reads a frame. It does not prove the broker routes.</li>
+<li><strong>Evidence:</strong> rbus src/rtmessage/rtrouted.c:1253-1330; conf/rbus.service:22-31; conf/rbus_heartbeat.service, conf/rbus_heartbeat.timer, conf/rbus_monitor.service, conf/rbus_monitor.path.; conf/rbus_rdkv.conf:19-25; conf/rbus_heartbeat.timer:4-9; conf/rbus_heartbeat.service:19-30; conf/rbus_monitor.service:22-25; conf/rbus_monitor.path:4-9; src/rtmessage/rtrouted.c:1272-1291</li>
+</ul>
+<h2 id="4-group-b-connection-and-registration">4. Group B: connection and registration</h2>
+<h3 id="uc-04-open-a-connection">UC-04 Open a connection</h3>
+<p><strong>Outcome:</strong> After opening, the component is reachable by its name and has a private reply address; components that asked to be told learn that it connected.</p>
+<ul>
+<li><strong>Actors:</strong> a component (consumer, provider or both); broker.</li>
+<li><strong>Trigger:</strong> the component calls <code>rbus_open(name)</code>.</li>
+<li><strong>Preconditions:</strong> the broker is listening at the configured address (default <code>unix:///tmp/rtrouted</code>; overridable by the first word of <code>/etc/rbus_client.conf</code>). <code>/nvram/rbus_disable</code> is absent.</li>
+<li><strong>Reference flow (C):</strong>
+  1. [rbus] If a handle with the same name exists in this process, close it first (cancels its registrations). Fail if 16 handles are open.
+  2. [rbuscore] For the <strong>first</strong> handle in the process only: create the process-wide connection to the broker. Later handles share it.
+  3. [rtmessage] Connect the socket. Retry the connect up to 3 times, 1 s apart (unlimited on one platform build).
+  4. [rtmessage] Choose the inbox name <code>rbus.&lt;progname&gt;.INBOX.&lt;pid&gt;</code> and subscribe it: send <code>{add:1, topic:&lt;inbox&gt;, route_id:1}</code> to <code>_RTROUTED.INBOX.SUBSCRIBE</code>.
+  5. [broker] Add the route. Because the topic contains <code>.INBOX.</code> and the client has no inbox yet, record it and send a <strong>connect advisory</strong> <code>{event:0, inbox}</code> to every client subscribed to <code>_RTROUTED.ADVISORY</code> except this one.
+  6. [rtmessage] Start the reader thread and the callback thread.
+  7. [rbuscore] Subscribe the component name as a route (route id from a counter starting at 10000).
+  8. [rbus] Initialise timeouts; create <code>/tmp/.rbus/&lt;pid&gt;_&lt;componentId&gt;</code>.</li>
+<li><strong>Failure paths:</strong> broker unreachable → <code>RBUS_ERROR_BUS_ERROR</code>. Handle limit → <code>RBUS_ERROR_OUT_OF_RESOURCES</code>.</li>
+<li><strong>Postconditions:</strong> the broker holds routes for the inbox and the component name. The client has two threads and a marker file.</li>
+<li><strong>Broker's part:</strong> accept, record, advise. It sends nothing to the new client at connect time.</li>
+<li><strong class="gap">Observed gaps:</strong></li>
+<li>The client identifies itself only by subscribing a name that happens to contain <code>.INBOX.</code>.</li>
+<li>The broker has a <code>HELLO</code> handler (<code>_RTROUTED.INBOX.HELLO</code>), but the topic is not among the six registered at startup, so a frame for it finds no route and the handler cannot be reached: a request to that topic is bounced as undeliverable (<a class="uc" href="#uc-15-the-provider-is-absent">UC-15</a>) and any other frame is dropped. No client code in the repository sends HELLO (searched src/, sampleapps/, utils/, test/, unittests/). If a client registered that topic itself, the frame would go to that client, still not to the handler.</li>
+<li>Any client may subscribe any topic, including another component's name. Nothing checks ownership (see <a class="uc" href="#uc-05-register-data-elements">UC-05</a>).</li>
+<li><strong>Evidence:</strong> rbus src/rbus/rbus.c:2884-2990; src/core/rbuscore.c:561-640; src/rtmessage/rtConnection.c:279-491, 596-711, 2044-2067; src/rtmessage/rtrouted.c:845-872.; src/core/rbuscore.c:2329-2347; src/rtmessage/rtConnection.c:78-82, 378-405, 2054-2060</li>
+</ul>
+<h3 id="uc-05-register-data-elements">UC-05 Register data elements</h3>
+<p><strong>Outcome:</strong> A request for each registered name reaches the registering provider; a duplicate name is refused; a failed batch registers nothing.</p>
+<ul>
+<li><strong>Actors:</strong> provider; broker.</li>
+<li><strong>Trigger:</strong> <code>rbus_regDataElements(handle, n, elements)</code>.</li>
+<li><strong>Reference flow (C):</strong>
+  1. [rbus] On the first call, build the element tree and load the subscription cache for this component (<a class="uc" href="#uc-24-a-provider-restarts-and-subscriptions-return">UC-24</a>).
+  2. [rbus] For each element, build a local tree node with its handlers.
+  3. [rbuscore] Send <code>{add:1, topic:&lt;element name&gt;, route_id:&lt;the component's route id&gt;}</code> to the broker as a request, with a 6 s timeout. This is an <strong>alias</strong>: a second topic mapped to the same route.
+  4. [broker] Add the topic to the routing tree. Reject a duplicate (error code) unless the topic is <code>_RTROUTED.ADVISORY</code>. Reply <code>{result:&lt;code&gt;}</code>.
+  5. [rbus] Map broker errors: duplicate → <code>RBUS_ERROR_ELEMENT_NAME_DUPLICATE</code>; invalid expression → <code>RBUS_ERROR_INVALID_NAMESPACE</code>.
+  6. [rbus] Rebind any cached subscriptions that match the new element.</li>
+<li><strong>Failure paths:</strong> the call is <strong>all or nothing</strong>. If any element fails, every element already registered in the call is unregistered.</li>
+<li><strong>Postconditions:</strong> the routing tree maps each element name to the provider's route. A consumer's request to that name now reaches the provider.</li>
+<li><strong>Broker's part:</strong> keep the tree; reject duplicates; accept at most 128 characters per topic of printable ASCII.</li>
+<li><strong class="gap">Observed gaps:</strong></li>
+<li><strong>Registration is first come, first served.</strong> The broker does not check that a component may own a name, and the first registrant wins.</li>
+<li>Table names register with the placeholder <code>{i}</code>. The broker matches <code>{i}</code> against an instance number, an alias in brackets, or <code>*</code>.</li>
+<li><strong>Evidence:</strong> rbus src/rbus/rbus.c:3168-3267; src/core/rbuscore.c:987-1000; src/rtmessage/rtConnection.c:1456-1482; src/rtmessage/rtrouted.c:845-865, 475-486; src/rtmessage/rtRoutingTree.c:244-261, 534-571.; src/rtmessage/rtrouted.c:184-202, 910-920; src/rtmessage/rtRoutingTree.c:567-571</li>
+</ul>
+<h3 id="uc-06-unregister-and-close">UC-06 Unregister and close</h3>
+<p><strong>Outcome:</strong> After unregistering or closing, requests for those names are no longer delivered to the component.</p>
+<ul>
+<li><strong>Actors:</strong> provider or consumer; broker.</li>
+<li><strong>Trigger:</strong> <code>rbus_unregDataElements</code>, or <code>rbus_close</code>.</li>
+<li><strong>Reference flow (C), <code>rbus_unregDataElements</code>:</strong> for each element, send <code>{add:0, topic, route_id}</code> to the broker without waiting for a reply. The local element nodes are <strong>not</strong> removed (a TODO in the code).</li>
+<li><strong>Reference flow (C), <code>rbus_close</code>:</strong>
+  1. [rbus] Remove the marker file.
+  2. [rbus] Unsubscribe every event subscription this handle holds (a request to each provider).
+  3. [rbus] Drop message listeners and the provider-side subscription list (the cache is saved on each removal).
+  4. [rbus] Stop value-change detection and async-subscribe retry for this handle.
+  5. [rbuscore] Unsubscribe the component name from the broker.
+  6. [rtmessage] If this was the last handle: unsubscribe remaining client events, stop both threads, shut down and close the socket, and wake any waiting callers.</li>
+<li><strong>Failure paths:</strong> unregister always reports success.</li>
+<li><strong>Postconditions:</strong> the broker holds no routes for this component. If it was the last handle, the broker sees an end of stream and sends a <strong>disconnect advisory</strong> (<a class="uc" href="#uc-07-a-connected-process-dies">UC-07</a>).</li>
+<li><strong class="gap">Observed gaps:</strong> a provider that unregisters leaves its element nodes in the local tree, so a later re-registration of the same name in the same process may find stale state.</li>
+<li><strong>Evidence:</strong> rbus src/rbus/rbus.c:3023-3136, 3269-3296; src/core/rbuscore.c:351-374, 653-654; src/rtmessage/rtConnection.c:789-845.; src/rbus/rbus.c:3096, 3295; src/rtmessage/rtConnection.c:1373-1410, 1527-1533</li>
+</ul>
+<h3 id="uc-07-a-connected-process-dies">UC-07 A connected process dies</h3>
+<p><strong>Outcome:</strong> When a process dies, its names stop routing and components that asked to be told learn that it disconnected.</p>
+<ul>
+<li><strong>Actors:</strong> broker; every client subscribed to advisories.</li>
+<li><strong>Trigger:</strong> the broker's read on a client socket fails or returns end of stream.</li>
+<li><strong>Reference flow (C):</strong>
+  1. [broker] Remove the client from its list.
+  2. [broker] Send a <strong>disconnect advisory</strong> <code>{event:1, inbox}</code> to advisory subscribers. The advisory is sent after removal but before the routes are cleared, so it is still routed.
+  3. [broker] Remove all of the client's routes from the route list and the tree; close the socket; free its state.</li>
+<li><strong>Failure paths:</strong></li>
+<li>If forwarding a frame fails with <code>EBADF</code>, the broker clears the routes of the <strong>frame's sender</strong>, not those of the recipient whose socket failed (the dispatch loop's <code>clnt</code> is the sender).</li>
+<li>A malformed frame header is dropped and the client <strong>stays connected</strong>; an invalid header length disconnects it.</li>
+<li><strong>Postconditions:</strong> the broker holds no state for the client. Provider-side subscriptions held for that client are <strong>not</strong> removed (see <a class="uc" href="#uc-25-a-subscriber-crashes-checked">UC-25</a>).</li>
+<li><strong>Broker's part:</strong> all cleanup. A client that is alive but silent is never removed: there is no idle timeout or keepalive.</li>
+<li><strong class="gap">Observed gaps:</strong></li>
+<li>The disconnect advisory is sent even if no connect advisory was ever sent; its <code>inbox</code> is then the empty string.</li>
+<li>A client that stops reading is not detected. See <a class="uc" href="#uc-16-the-provider-is-slow-or-stuck">UC-16</a> and the transport rows in section 7.</li>
+<li><strong>Evidence:</strong> rbus src/rtmessage/rtrouted.c:2152-2168, 515-539, 1578-1582, 1712-1725.; src/rtmessage/rtrouted.c:1736-1741, 1576-1582</li>
+</ul>
+<h3 id="uc-08-the-broker-restarts-checked">UC-08 The broker restarts <span class="chk">checked in source</span></h3>
+<p><strong>Outcome:</strong> Clients keep working after a broker restart without operator action. (C: connections and listener routes return; element routes do not, G1.)</p>
+<ul>
+<li><strong>Actors:</strong> every client process; the new broker.</li>
+<li><strong>Trigger:</strong> the broker process exits and is started again (<a class="uc" href="#uc-01-start-the-broker">UC-01</a>, <a class="uc" href="#uc-03-supervise-the-broker">UC-03</a>).</li>
+<li><strong>Reference flow (C):</strong>
+  1. [rtmessage] The client's reader thread sees end of stream, or a send fails with <code>ENOTCONN</code> or <code>EPIPE</code>.
+  2. [rtmessage] The reader thread reconnects, <strong>forever</strong>, 5 s apart. Send paths also try to reconnect and then re-send the whole request with a new sequence number.
+  3. [rtmessage] After reconnecting, replay every registered listener: send <code>{add:1, topic, route_id}</code> for each, restoring the inbox route and the component-name route.</li>
+<li><strong>Failure paths:</strong></li>
+<li><strong>Element routes are not restored.</strong> The replay covers listeners only. The code has a TODO: "we need to readd all the aliases too". After a restart, <code>Device.Foo.Bar</code> is unroutable until the provider registers again, and nothing prompts it to.</li>
+<li>Events published while the broker was down are lost.</li>
+<li>Requests that were in flight are re-sent after reconnect; the caller sees a delay or a timeout, not necessarily an error.</li>
+<li><strong>Postconditions:</strong> the inbox and component-name routes are back. Element routes are missing until the provider re-registers.</li>
+<li><strong>Broker's part:</strong> none by design. A restarted broker has an empty route table and cannot know what it lost.</li>
+<li><strong class="gap">Observed gaps:</strong> this is the largest resilience gap in the system. Consumers get <code>RBUS_ERROR_DESTINATION_NOT_FOUND</code> for elements whose providers are healthy, and the only recovery is to restart the provider.</li>
+<li><strong>Evidence:</strong> rbus src/rtmessage/rtConnection.c:517-521, 1182-1188, 2009-2027, 424-459 (TODO at 459).; src/rtmessage/rtConnection.c:271-276, 1076-1079, 1313-1317</li>
+</ul>
+<h2 id="5-group-c-data-access">5. Group C: data access</h2>
+<h3 id="uc-09-get-one-value">UC-09 Get one value</h3>
+<p><strong>Outcome:</strong> The consumer receives the current value, or a specific error, within the call's timeout.</p>
+<ul>
+<li><strong>Actors:</strong> consumer; broker; provider.</li>
+<li><strong>Trigger:</strong> <code>rbus_get(handle, name, &amp;value)</code>, or a typed variant.</li>
+<li><strong>Reference flow (C):</strong>
+  1. [rbus] Build a request <code>{componentName, 1, name}</code>.
+  2. [rbuscore] Send it as an RPC request (method <code>GetParameterValues</code>) to topic <code>name</code>, with reply topic = this component's inbox and a fresh sequence number. Wait for the reply, default <strong>15 s</strong>.
+  3. [broker] Look up <code>name</code>. Forward the frame to the owning client with <code>control_data</code> set to that client's route id.
+  4. [provider, rbuscore] Dispatch to the element's get handler. [provider, rbus] The handler fills the property.
+  5. [provider] Reply to the inbox with the same sequence number.
+  6. [broker] Forward the reply to the consumer's inbox.
+  7. [consumer, rtmessage] The reader thread matches the sequence number and wakes the caller.</li>
+<li><strong>Failure paths:</strong></li>
+<li>No provider: the broker bounces (<a class="uc" href="#uc-15-the-provider-is-absent">UC-15</a>) → <code>RBUS_ERROR_DESTINATION_NOT_FOUND</code>.</li>
+<li>No reply in time: <code>RBUS_ERROR_TIMEOUT</code> (<a class="uc" href="#uc-16-the-provider-is-slow-or-stuck">UC-16</a>).</li>
+<li>Handler refused: <code>RBUS_ERROR_ACCESS_NOT_ALLOWED</code>; unknown element: <code>RBUS_ERROR_ELEMENT_DOES_NOT_EXIST</code>. Legacy codes above 100 are mapped.</li>
+<li>Malformed reply: <code>RBUS_ERROR_INVALID_RESPONSE_FROM_DESTINATION</code>.</li>
+<li><strong>Postconditions:</strong> none stored. The consumer owns the returned value.</li>
+<li><strong>Broker's part:</strong> route the request and the reply. It does not know either is a "get".</li>
+<li><strong>Evidence:</strong> rbus src/rbus/rbus.c:3358-3453; src/core/rbuscore.c:1085-1160; src/rtmessage/rtConnection.c:1059-1199; src/rbus/rbus_handle.c:30-33.; src/rbus/rbus.c:3390-3399</li>
+</ul>
+<h3 id="uc-10-get-a-partial-path-or-wildcard">UC-10 Get a partial path or wildcard</h3>
+<p><strong>Outcome:</strong> The consumer receives every matching value, merged from one or more providers, or an error.</p>
+<ul>
+<li><strong>Actors:</strong> consumer; broker; one or more providers.</li>
+<li><strong>Trigger:</strong> <code>rbus_getExt</code> with a name ending in <code>.</code>, or containing <code>*</code> at an instance level.</li>
+<li><strong>Reference flow (C):</strong>
+  1. [rbus] Discover which components own the name (UC-30).
+  2. [rbus] Send one request per owning component with the exact query string. <strong>Expansion is the provider's job</strong>: the provider answers with every matching leaf, or the consumer merges results from several providers.
+  3. [rbus] Use the <strong>wildcard timeout</strong> (default <strong>120 s</strong>).</li>
+<li><strong>Failure paths:</strong> as <a class="uc" href="#uc-09-get-one-value">UC-09</a>. A <code>RBUS_ERROR_DESTINATION_NOT_REACHABLE</code> is documented for this call.</li>
+<li><strong>Broker's part:</strong> routing by the tree. Matching is tokenised and exact, except that <code>{i}</code> in a registered table name matches an instance number, an <code>[alias]</code> or <code>*</code>. A name ending in <code>.</code> returns the routes of everything below that node; a table name without <code>.{i}</code> is accepted.</li>
+<li><strong class="gap">Observed gaps:</strong> the documentation defines <code>*</code> for table instance indexes only. The behaviour of <code>*</code> elsewhere is undocumented.</li>
+<li><strong>Evidence:</strong> rbus include/rbus.h:956-1007; src/rbus/rbus.c:3608, 3775; src/rtmessage/rtRoutingTree.c:654-673.; src/rbus/rbus_handle.c:31</li>
+</ul>
+<h3 id="uc-11-set-values">UC-11 Set values</h3>
+<p><strong>Outcome:</strong> The owning providers apply the new values, or the consumer learns which parameter failed; a multi-provider set can roll back.</p>
+<ul>
+<li><strong>Actors:</strong> consumer; broker; provider(s).</li>
+<li><strong>Trigger:</strong> <code>rbus_set</code>, <code>rbus_setMulti</code>, <code>rbus_setMultiExt</code>, or a typed variant.</li>
+<li><strong>Reference flow (C):</strong>
+  1. [rbus] Build the request: session id, component name, rollback flag, count, then name/value pairs and a commit flag.
+  2. [rbuscore] Send a <code>SetParameterValues</code> request to the topic. Default timeout <strong>15 s</strong> (single) or <strong>60 s</strong> (multi).
+  3. [provider] Run each set handler; reply with a status.
+  4. For <code>rbus_setMultiExt</code>: discover the owning component of each parameter, group by component, send one request per component (order is <strong>not</strong> preserved), and <strong>roll back</strong> all earlier changes on the first failure. <code>failedParameterName</code> reports which one failed.</li>
+<li><strong>Failure paths:</strong> access not allowed, destination not reachable, invalid input, timeout.</li>
+<li><strong class="gap">Observed gaps:</strong> <code>rbus_setMulti</code> (single component) does not promise rollback; only <code>rbus_setMultiExt</code> does.</li>
+<li><strong>Evidence:</strong> rbus src/rbus/rbus.c:3900-3980, 4043-4330; include/rbus.h:1146-1177.</li>
+</ul>
+<h3 id="uc-12-coordinated-set-through-a-session">UC-12 Coordinated set through a session</h3>
+<p><strong>Outcome:</strong> Several sets take effect together when the one marked as last arrives. Only one session can exist at a time.</p>
+<ul>
+<li><strong>Actors:</strong> consumer; <code>rbus_session_mgr</code>; provider.</li>
+<li><strong>Trigger:</strong> <code>rbus_createSession</code>, then sets with a session id and a commit flag on the last one, then <code>rbus_closeSession</code>.</li>
+<li><strong>Reference flow (C):</strong>
+  1. [rbus] <code>rbus_createSession</code> calls the method <code>req_new_s</code> on <code>_rbus_session_mgr</code>.
+  2. [session manager] If no session is active, make id 1 current, publish <code>currentSessionIDSignal</code>, return the id. Otherwise return an invalid-state error.
+  3. [rbus] Sets carry the session id. A provider holds the values until a set with <code>commit=true</code>, then applies them together. <strong>Whether it applies them atomically is the provider's decision.</strong>
+  4. [rbus] <code>rbus_closeSession</code> calls <code>end_of_s</code>; the session manager clears the current id and publishes the signal.</li>
+<li><strong>Failure paths:</strong> a second session cannot start while one is active. The id is always 1 or 0.</li>
+<li><strong class="gap">Observed gaps:</strong></li>
+<li>There is exactly <strong>one global session</strong>. No timeout was found, so a client that crashes while holding it blocks everyone until the session manager restarts.</li>
+<li>Method and table requests send a literal 0 for the session id (a TODO).</li>
+<li><strong>Evidence:</strong> rbus src/session_manager/session_manager.c:30-85, 110-131; src/rbus/rbus.c:6142-6296, 3924, 5960.; src/session_manager/session_manager.c:59-76; include/rbus.h:176-191</li>
+</ul>
+<h3 id="uc-13-call-a-method">UC-13 Call a method</h3>
+<p><strong>Outcome:</strong> The caller receives the method's output, or the provider's error code and message.</p>
+<ul>
+<li><strong>Actors:</strong> consumer; provider.</li>
+<li><strong>Trigger:</strong> <code>rbusMethod_Invoke(handle, "Device.X.Reboot()", in, &amp;out)</code>.</li>
+<li><strong>Reference flow (C):</strong> as <a class="uc" href="#uc-09-get-one-value">UC-09</a> with method <code>RPC</code>; the body is <code>{0, methodName, hasInParams, params}</code>. The provider's method handler fills the output object. The default timeout is the <strong>set</strong> timeout (15 s).</li>
+<li><strong>Failure paths:</strong></li>
+<li>Provider error: the output object carries <code>error_code</code> and <code>error_string</code>.</li>
+<li>Transport failure on the consumer: the library synthesises <code>error_code</code> and <code>error_string</code>.</li>
+<li>Invalid input or handle on the consumer side: no output object.</li>
+<li><strong>Evidence:</strong> rbus src/rbus/rbus.c:5938-6011; include/rbus.h:1806-1830.; src/rbus/rbus.c:6032</li>
+</ul>
+<h3 id="uc-14-call-a-method-asynchronously">UC-14 Call a method asynchronously</h3>
+<p><strong>Outcome:</strong> The caller is called back later with the output or the error and is not blocked meanwhile.</p>
+<ul>
+<li><strong>Actors:</strong> consumer; provider.</li>
+<li><strong>Trigger (consumer):</strong> <code>rbusMethod_InvokeAsync</code>. The timeout is given in <strong>seconds</strong> and converted to ms.</li>
+<li><strong>Reference flow (C):</strong>
+  1. [rbus] A detached thread runs one blocking invoke and then calls the user's callback.
+  2. [provider] The method handler may reply at once, or return <code>RBUS_ERROR_ASYNC_RESPONSE</code>, keep the async handle, and later call <code>rbusMethod_SendAsyncResponse</code>.</li>
+<li><strong>Failure paths:</strong> the callback receives the error. The consumer must not alter the input object until the callback runs.</li>
+<li><strong>Evidence:</strong> rbus src/rbus/rbus.c:6044-6135; include/rbus.h:1836-1887.; include/rbus.h:469-473</li>
+</ul>
+<h3 id="uc-15-the-provider-is-absent">UC-15 The provider is absent</h3>
+<p><strong>Outcome:</strong> The caller learns promptly that nobody serves the name, instead of waiting for a timeout.</p>
+<ul>
+<li><strong>Actors:</strong> consumer; broker.</li>
+<li><strong>Trigger:</strong> a request is sent to a topic with no route (provider not started, crashed, or lost after a broker restart).</li>
+<li><strong>Reference flow (C):</strong>
+  1. [broker] No route matches. The frame has the Request flag, so the broker rewrites it: topic ← the request's reply topic, Request flag cleared, Response and <strong>Undeliverable</strong> flags set, payload emptied. It dispatches it <strong>once</strong> to that reply topic.
+  2. [consumer, rtmessage] The reply carries the Undeliverable flag → "object no longer available".
+  3. [rbuscore, rbus] Mapped to <code>RBUS_ERROR_DESTINATION_NOT_FOUND</code>.</li>
+<li><strong>Failure paths:</strong> if the reply topic has no route either, nothing is sent and the consumer waits for its timeout. A frame that is <strong>not</strong> a request (an event) is dropped silently.</li>
+<li><strong>Broker's part:</strong> the bounce is the only error path the broker has.</li>
+<li><strong>Evidence:</strong> rbus src/rtmessage/rtrouted.c:1536-1610; src/rtmessage/rtConnection.c:1155-1160; src/core/rbuscore.c:1114-1116; src/rbus/rbus.c:189-190.</li>
+</ul>
+<h3 id="uc-16-the-provider-is-slow-or-stuck">UC-16 The provider is slow or stuck</h3>
+<p><strong>Outcome:</strong> The caller gets a timeout error at its deadline and other clients are unaffected. (C: no flow control, so a stuck reader may affect others, G4.)</p>
+<ul>
+<li><strong>Trigger:</strong> a request is delivered and the provider's handler is slow.</li>
+<li><strong>Reference flow (C):</strong>
+  1. [consumer] Wait up to the call's timeout, then return <code>RBUS_ERROR_TIMEOUT</code>.
+  2. [provider] The provider's <strong>callback thread</strong> runs handlers one at a time. When more than <strong>25</strong> messages queue up, the library logs "PROVIDER_NOT_RESPONDING" and drops incoming requests.</li>
+<li><strong>Broker's part:</strong> none that helps. It writes straight to the provider's socket with no queue.</li>
+<li><strong class="gap">Observed gaps:</strong></li>
+<li>The broker is a single loop that writes straight to each client socket with no queue, and a short write is not retried. Whether a full socket blocks the loop or drops the frame depends on the socket mode, which was not traced. Either way there is no flow control (inferred, not run).</li>
+<li>Head-of-line blocking is therefore possible, not demonstrated.</li>
+<li><strong>Evidence:</strong> rbus src/rtmessage/rtConnection.c:1774-1783; src/rtmessage/rtrouted.c:576-601, 785-801; src/rbus/rbus_handle.c:30-33.</li>
+</ul>
+<h2 id="6-group-d-tables">6. Group D: tables</h2>
+<h3 id="uc-17-add-a-row">UC-17 Add a row</h3>
+<p><strong>Outcome:</strong> A new row exists and can be addressed by instance number or alias; table subscribers are told.</p>
+<ul>
+<li><strong>Actors:</strong> consumer; provider (table owner).</li>
+<li><strong>Trigger:</strong> <code>rbusTable_addRow(handle, "Device.IP.Interface.", alias, &amp;instNum)</code>.</li>
+<li><strong>Reference flow (C):</strong>
+  1. [rbus] Send a table-add request to the table's owner.
+  2. [provider] The table's add-row handler assigns a unique instance number and returns it. The alias is optional.
+  3. [provider] Subscribers of the table receive an <code>RBUS_EVENT_OBJECT_CREATED</code> event (<a class="uc" href="#uc-28-table-row-events">UC-28</a>). The header does not say who registers the new row's element names with the broker; that detail is not yet traced.</li>
+<li><strong>Failure paths:</strong> <code>RBUS_ERROR_INVALID_INPUT</code> from the handler.</li>
+<li><strong>Evidence:</strong> rbus include/rbus.h:1262-1306, 425-441.; include/rbus.h:1475-1483</li>
+</ul>
+<h3 id="uc-18-remove-a-row">UC-18 Remove a row</h3>
+<p><strong>Outcome:</strong> The row is gone and table subscribers are told.</p>
+<ul>
+<li>Same shape as <a class="uc" href="#uc-17-add-a-row">UC-17</a>. The row is named by instance number (<code>Device.IP.Interface.1</code>) or alias (<code>Device.IP.Interface.[lan1]</code>). The provider's remove-row handler runs, row elements are unregistered, and <code>RBUS_EVENT_OBJECT_DELETED</code> is published.</li>
+<li><strong>Evidence:</strong> rbus include/rbus.h:1291-1306, 448-458.; include/rbus.h:1475-1483</li>
+</ul>
+<h3 id="uc-19-provider-owned-rows">UC-19 Provider-owned rows</h3>
+<p><strong>Outcome:</strong> Consumers can see rows the provider created itself.</p>
+<ul>
+<li><strong>Trigger:</strong> a provider that manages its own table calls <code>rbusTable_registerRow</code> and <code>rbusTable_unregisterRow</code>, or installs a <strong>table sync handler</strong> for dynamic tables, or installs a get handler on the table to answer partial-path queries itself.</li>
+<li><strong>Purpose:</strong> let consumers see rows the provider created without calling the add-row handler.</li>
+<li><strong>Evidence:</strong> rbus include/rbus.h:1395-1438, 1976-1990, 380-382.</li>
+</ul>
+<h2 id="7-group-e-events">7. Group E: events</h2>
+<p>All events are provider-side state. The broker routes event frames like any other frame.</p>
+<h3 id="uc-20-subscribe-to-a-general-event">UC-20 Subscribe to a general event</h3>
+<p><strong>Outcome:</strong> Every subscriber receives each published event, once, with its own filter honoured.</p>
+<ul>
+<li><strong>Actors:</strong> consumer; provider; broker.</li>
+<li><strong>Trigger:</strong> <code>rbusEvent_Subscribe(handle, "Device.X.Event!", handler, userData, timeout)</code>.</li>
+<li><strong>Reference flow (C):</strong>
+  1. [rbus] Build the subscribe payload: component id, interval, duration, filter.
+  2. [rbuscore] Send a <code>Subscribe</code> RPC to the event name; the arguments carry the consumer's inbox as the return address.
+  3. [provider, rbus] Record the subscription in the provider's list (key: listener, component id, event name, filter, interval, duration). Assign a subscription id (counter from 3). Save the cache file (<a class="uc" href="#uc-24-a-provider-restarts-and-subscriptions-return">UC-24</a>). If this is the first subscriber, call the element's <strong>event-subscribe handler</strong>; it may set <code>autoPublish</code>.
+  4. [provider] Reply with the subscription id.
+  5. [provider] To publish, call <code>rbusEvent_Publish</code>. The library copies the event to every matching subscriber's inbox.
+  6. [consumer, rtmessage] The callback thread calls the subscriber's handler.</li>
+<li><strong>Failure paths:</strong> destination not found → retry with backoff (<a class="uc" href="#uc-26-subscribe-asynchronously-with-retry">UC-26</a>); <code>RBUS_ERROR_INVALID_EVENT</code>.</li>
+<li><strong>Broker's part:</strong> route. It does not know there is a subscription.</li>
+<li><strong>Evidence:</strong> rbus src/rbus/rbus.c:4970-5170, 2620-2792, 1063-1232; src/rbus/rbus_subscriptions.c:124-171; src/core/rbuscore.c:676-750.; include/rbus.h:498-502; src/rbus/rbus_subscriptions.c:52-70</li>
+</ul>
+<h3 id="uc-21-value-change-events">UC-21 Value-change events</h3>
+<p><strong>Outcome:</strong> A subscriber learns of a property change within the detection period.</p>
+<ul>
+<li><strong>Trigger:</strong> subscribe to a property element.</li>
+<li><strong>Reference flow (C):</strong> the provider's library polls each subscribed property's get handler every <strong>2 s</strong> (<code>RBUS_VALUECHANGE_PERIOD</code>), compares, and publishes <code>RBUS_EVENT_VALUE_CHANGED</code> on a change. A provider can set <code>autoPublish</code> to false and publish itself.</li>
+<li><strong class="gap">Observed gaps:</strong> the code and <code>docs/README.md</code> say 2 s. The header says "once per second" (src/rbus/rbus.c:1077-1081) and a file comment says 30 s (src/rbus/rbus_valuechange.c:26).</li>
+<li><strong>Evidence:</strong> rbus src/rbus/rbus_valuechange.c:127-139; src/rbus/rbus_handle.h:34.</li>
+</ul>
+<h3 id="uc-22-filtered-subscription">UC-22 Filtered subscription</h3>
+<p><strong>Outcome:</strong> Each subscriber receives only the changes that satisfy its own filter.</p>
+<ul>
+<li><strong>Trigger:</strong> subscribe with a filter, for example <code>value &gt; 5</code>.</li>
+<li><strong>Reference flow (C):</strong> the filter is a small expression of comparisons (<code>&gt; &gt;= &lt; &lt;= == !=</code>) combined with <code>&amp;&amp; || !</code>. It travels in the subscribe payload and is evaluated <strong>by the provider</strong> before publishing. Several consumers with different filters on one element each receive only matching changes.</li>
+<li><strong>Rule:</strong> an unsubscribe must pass the same filter used to subscribe.</li>
+<li><strong>Evidence:</strong> rbus include/rbus_filter.h:24-72, 151-160.; utils/rbuscli/rbuscli.c:263, 311</li>
+</ul>
+<h3 id="uc-23-interval-and-duration">UC-23 Interval and duration</h3>
+<p><strong>Outcome:</strong> Events arrive at the requested rate until the duration ends, followed by a completion event.</p>
+<ul>
+<li><strong>Trigger:</strong> subscribe with <code>interval</code> (seconds) and optionally <code>duration</code> (seconds).</li>
+<li><strong>Reference flow (C):</strong> the provider starts one publishing thread per interval subscription, publishing <code>RBUS_EVENT_INTERVAL</code> every <code>interval</code> seconds. After <code>duration / interval</code> publications it sends <code>RBUS_EVENT_DURATION_COMPLETE</code> and the subscription ends. <code>duration = 0</code> means until unsubscribed. If a filter is also given, the event publishes only when the filter is met.</li>
+<li><strong>Evidence:</strong> rbus src/rbus/rbus_intervalsubscription.c:95-193; include/rbus.h:288-309.; utils/rbuscli/rbuscli.c:274-288, 324</li>
+</ul>
+<h3 id="uc-24-a-provider-restarts-and-subscriptions-return">UC-24 A provider restarts and subscriptions return</h3>
+<p><strong>Outcome:</strong> Subscribers keep receiving events after a provider restart without subscribing again.</p>
+<ul>
+<li><strong>Actors:</strong> provider; consumers.</li>
+<li><strong>Trigger:</strong> the provider process exits and starts again.</li>
+<li><strong>Reference flow (C):</strong>
+  1. [rbus] On the first <code>rbus_regDataElements</code>, read <code>/tmp/rbus_subs_&lt;component&gt;</code>. The file must be a regular file, owned by the effective user, with one link and not group- or world-writable.
+  2. [rbus] Drop every record whose listener is gone: the pid in the listener's inbox name must exist (<code>kill(pid, 0)</code>) and the marker file <code>/tmp/.rbus/&lt;pid&gt;_&lt;componentId&gt;</code> must exist. Rewrite the cache.
+  3. [rbus] As each element registers, re-run the subscribe logic for matching cached subscriptions (matching <code>*</code> against <code>{i}</code>), with the original subscription id.</li>
+<li><strong>Failure paths:</strong> an error while resubscribing is ignored (a TODO).</li>
+<li><strong>Postconditions:</strong> consumers keep receiving events without having resubscribed. <strong>The consumer is not told the provider restarted.</strong></li>
+<li><strong class="gap">Observed gaps:</strong></li>
+<li>The cache file is the only persistence in the system and lives in <code>/tmp</code>; it is lost on reboot.</li>
+<li>The liveness check uses a pid, plus a marker file. The marker file narrows but does not remove the chance that a reused pid looks alive.</li>
+<li>The restart-detection code path (<code>rbusSubscriptions_updateExisting</code>) is compiled out.</li>
+<li><strong>Evidence:</strong> rbus src/rbus/rbus_subscriptions.c:35, 108, 398-461, 482-725, 772-861; src/rbus/rbus.c:3208, 3233-3236.</li>
+</ul>
+<h3 id="uc-25-a-subscriber-crashes-checked">UC-25 A subscriber crashes <span class="chk">checked in source</span></h3>
+<p><strong>Outcome:</strong> A subscriber that died stops receiving events and the provider stops doing work for it. (C: not met, G2.)</p>
+<ul>
+<li><strong>Trigger:</strong> a consumer holding subscriptions dies.</li>
+<li><strong>Intended flow (C):</strong> the broker's disconnect advisory (<a class="uc" href="#uc-07-a-connected-process-dies">UC-07</a>) reaches the provider, which removes that listener's subscriptions and tells the element's event-subscribe handler that the last subscriber has gone.</li>
+<li><strong>Actual flow (C):</strong> the provider's registration for the advisory is inside <code>#if 0</code>, and the callback it names has no definition anywhere in the source. <strong>The cleanup code exists but nothing calls it.</strong> The provider keeps the subscription until the cache liveness check runs at the provider's next restart. It therefore probably keeps publishing to a dead inbox (inferred from the subscription not being removed; not run). The broker has removed the dead client's routes, so it finds no route for those frames and drops them (they are not requests, so there is no bounce).</li>
+<li><strong class="gap">Observed gaps:</strong> a crashed subscriber leaks provider-side state, and an <code>autoPublish</code> provider keeps polling and publishing for nobody.</li>
+<li><strong>Evidence:</strong> rbus src/rbus/rbus.c:3253-3266 (compiled out); src/rbus/rbus_subscriptions.c:870-904; src/core/rbuscore.c:1267-1301, 1770-1791; a search of src/, include/ and utils/ for <code>_client_disconnect_callback_handler</code> finds only src/rbus/rbus.c:3257 (inside the <code>#if 0</code>) and the comment at src/rbus/rbus_subscriptions.c:904.</li>
+</ul>
+<h3 id="uc-26-subscribe-asynchronously-with-retry">UC-26 Subscribe asynchronously, with retry</h3>
+<p><strong>Outcome:</strong> A subscribe issued before the provider exists succeeds when the provider appears, within a time budget.</p>
+<ul>
+<li><strong>Trigger:</strong> <code>rbusEvent_SubscribeAsync</code> or <code>SubscribeExAsync</code>; or a synchronous subscribe whose provider is not yet running and whose timeout is positive.</li>
+<li><strong>Reference flow (C):</strong> try at once. On "destination not found", wait 1 s, then double the wait each time up to <strong>60 s</strong>, until the total budget (default <strong>10 minutes</strong>) runs out. The callback fires on success, on a provider error, on an unrecoverable error, or when the budget ends. A synchronous call that runs out of budget marks the subscription dirty and returns <code>RBUS_ERROR_TIMEOUT</code>; the dirty subscription is cleaned up when the next event arrives.</li>
+<li><strong>Failure paths:</strong> the <code>SubscribeEx</code> forms are all-or-nothing.</li>
+<li><strong>Evidence:</strong> rbus src/rbus/rbus_asyncsubscribe.c:189-219, 285, 337, 401-426; src/rbus/rbus.c:4989-5075, 5121-5141, 1455-1462; src/rbus/rbus_handle.h:32-33.</li>
+</ul>
+<h3 id="uc-27-initial-value-on-subscribe">UC-27 Initial value on subscribe</h3>
+<p><strong>Outcome:</strong> The subscriber receives the current value once, immediately after subscribing.</p>
+<ul>
+<li><strong>Trigger:</strong> subscribe with <code>publishOnSubscribe</code> set.</li>
+<li><strong>Reference flow (C):</strong> the provider sends one event of type <code>RBUS_EVENT_INITIAL_VALUE</code> immediately after the subscription is accepted.</li>
+<li><strong class="gap">Observed gaps:</strong> the field is undocumented in the header. Its meaning comes from the sample apps and <code>rbuscli</code>.</li>
+<li><strong>Evidence:</strong> rbus include/rbus.h:218, 308; sampleapps/consumer/rbusEventConsumer.c:146-231.; utils/rbuscli/rbuscli.c:264, 2009-2010</li>
+</ul>
+<h3 id="uc-28-table-row-events">UC-28 Table row events</h3>
+<p><strong>Outcome:</strong> Subscribers learn when rows appear and disappear.</p>
+<ul>
+<li><strong>Trigger:</strong> subscribe to a table element.</li>
+<li><strong>Reference flow (C):</strong> the provider publishes <code>RBUS_EVENT_OBJECT_CREATED</code> and <code>RBUS_EVENT_OBJECT_DELETED</code> as rows come and go (<a class="uc" href="#uc-17-add-a-row">UC-17</a>, <a class="uc" href="#uc-18-remove-a-row">UC-18</a>). The table consumer sample also makes a wildcard value-change subscription of the form <code>Device.Tables1.T1.&lt;n&gt;.T2.*.Data</code> (rbusTableConsumer.c:158); how a wildcard subscription follows later rows was not traced.</li>
+<li><strong>Evidence:</strong> rbus include/rbus.h:1475-1483; sampleapps/consumer/rbusTableConsumer.c:109-224.</li>
+</ul>
+<h3 id="uc-29-unsubscribe">UC-29 Unsubscribe</h3>
+<p><strong>Outcome:</strong> The subscriber stops receiving events and the provider learns when its last subscriber has left.</p>
+<ul>
+<li><strong>Trigger:</strong> <code>rbusEvent_Unsubscribe</code>, <code>UnsubscribeEx</code>, or <code>rbus_close</code>.</li>
+<li><strong>Reference flow (C):</strong> send an <code>Unsubscribe</code> RPC to the provider; the provider removes the entry, saves the cache, and calls the event-subscribe handler with the unsubscribe action when the <strong>last</strong> subscriber for that filter and interval leaves.</li>
+<li><strong>Rule:</strong> pass the same filter, interval and duration that were used to subscribe.</li>
+<li><strong>Evidence:</strong> rbus src/rbus/rbus.c:4939; src/rbus/rbus_subscriptions.c:229; include/rbus.h:1576-1750.; include/rbus.h:498-502</li>
+</ul>
+<h2 id="8-group-f-discovery">8. Group F: discovery</h2>
+<p>The broker answers two kinds of request itself: SUBSCRIBE (<a class="uc" href="#uc-05-register-data-elements">UC-05</a>, with <code>{result}</code>) and the four discovery topics below. Diag and the unreachable <code>HELLO</code> get no reply. The four discovery topics all require the Request flag; without it, no reply is sent. Five rbuscore functions use them (two share a topic).</p>
+<table>
+<thead>
+<tr>
+<th>UC</th>
+<th>Public API that triggers it</th>
+<th>rbuscore function</th>
+<th>Broker topic</th>
+<th>Request</th>
+<th>Reply</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>UC-30</td>
+<td><code>rbus_discoverComponentName</code>; also used inside multi-get and set-multi to find owners</td>
+<td><code>rbus_discoverElementsObjects</code> (batch)</td>
+<td><code>_trace_origin_object</code></td>
+<td><code>count</code>, <code>items[]</code> (element names)</td>
+<td><code>result</code>, then per input: <code>count</code>, <code>items[]</code> (owning component names)</td>
+</tr>
+<tr>
+<td>UC-31</td>
+<td><code>rbus_discoverComponentDataElements</code>. <code>rbusElementInfo_get</code> first calls the single-element form of UC-30 (src/rbus/rbus.c:4748); its remaining calls were not traced.</td>
+<td><code>rbus_discoverObjectElements</code></td>
+<td><code>_enumerate_elements</code></td>
+<td><code>expression</code> (component or partial path)</td>
+<td><code>count</code>, <code>items[]</code> (full topic names). No <code>result</code> field.</td>
+</tr>
+<tr>
+<td>UC-32</td>
+<td>none in <code>include/rbus.h</code>; reached from <code>rbuscli discallcomponents</code></td>
+<td><code>rbus_discoverRegisteredComponents</code></td>
+<td><code>_registered_components</code></td>
+<td>none</td>
+<td><code>count</code>, <code>items[]</code> (route names that do not start with <code>_</code>). No <code>result</code> field.</td>
+</tr>
+<tr>
+<td>UC-33</td>
+<td><code>rbus_getExt</code> for a wildcard query (src/rbus/rbus.c:3583); <code>rbuscli discwildcarddests</code></td>
+<td><code>rbus_discoverWildcardDestinations</code></td>
+<td><code>_RTROUTED.INBOX.QUERY</code></td>
+<td><code>expression</code></td>
+<td><code>result</code>, <code>count</code>, <code>items[]</code> (resolved topics)</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li><strong>Outcomes:</strong> UC-30: the caller learns which component owns each element. UC-31: the caller gets the element names under a path. UC-32: the caller gets the names of the registered components. UC-33: the caller gets the set of topics a wildcard expression matches.</li>
+<li><strong>Failure paths:</strong> a bad expression returns <code>result</code> non-zero in UC-30 and UC-33. Every discovery call uses a 1 s timeout (<code>TIMEOUT_VALUE_FIRE_AND_FORGET</code>).</li>
+<li><strong class="gap">Observed gaps:</strong> two replies have a <code>result</code> field and two do not, so a client must know which.</li>
+<li><strong>Evidence:</strong> rbus src/rtmessage/rtrouted.c:983-1245; src/rtmessage/rtm_discovery_api.h:25-34; src/core/rbuscore.c:1848-1870, 1944-1966, 2034-2052, 2117-2148, 2247-2270; src/rbus/rbus.c:3304-3347, 3583, 4748; utils/rbuscli/rbuscli.c:922.</li>
+</ul>
+<h2 id="9-group-g-operations">9. Group G: operations</h2>
+<h3 id="uc-34-diagnostics">UC-34 Diagnostics</h3>
+<p><strong>Outcome:</strong> An authorised operator can change log level, dump routing state, toggle the traffic monitor, add a listener or stop the broker; anyone else is refused.</p>
+<ul>
+<li><strong>Actors:</strong> operator tool (<code>rtrouted_diag</code>, or any client that registered an inbox starting with <code>rt_diag.</code>).</li>
+<li><strong>Rules:</strong> the sender's inbox must start with <code>rt_diag.</code>. For every command except <code>heartbeat</code>, the peer must also be a <strong>unix-socket</strong> peer whose uid is 0 or the broker's effective uid (checked with <code>SO_PEERCRED</code>). Where that call is unavailable, admin commands are always rejected.</li>
+<li><strong>Commands:</strong> <code>enableVerboseLogs</code> / <code>disableVerboseLogs</code> (debug / info), <code>logRoutingStats</code>, <code>logRoutingTopics</code>, <code>logRoutingRoutes</code>, <code>enableTrafficMonitor</code> / <code>disableTrafficMonitor</code>, <code>addNewListener &lt;uri&gt;</code>, <code>heartbeat</code>, <code>dumpBenchmarkData</code>, <code>resetBenchmarkData</code>, <code>shutdown</code>. An unknown command is logged.</li>
+<li><strong>No command replies.</strong> The caller can only observe effects (logs, a new listener).</li>
+<li><strong>Evidence:</strong> rbus src/rtmessage/rtrouted.c:1247-1360; src/rtmessage/rtrouter_diag.h:23-42; src/rtmessage/diag_probe.c:68-78.</li>
+</ul>
+<h3 id="uc-35-traffic-monitor">UC-35 Traffic monitor</h3>
+<p><strong>Outcome:</strong> When enabled, each forwarded frame is recorded in a file an operator can read.</p>
+<ul>
+<li><strong>Trigger:</strong> enabled by the file <code>/nvram/rtrouted_traffic_monitor</code> at startup, or by diag.</li>
+<li><strong>Reference flow (C):</strong> each <strong>forwarded</strong> frame appends one line to <code>/tmp/rtrouted_traffic_monitor</code>: counter, sender inbox, destination inbox, topic, reply topic, length, payload (printable runs quoted, other bytes as <code>0x..</code>).</li>
+<li><strong>Safety:</strong> the file is opened with no-follow, must be a regular file owned by the broker, with one link, mode 0600.</li>
+<li><strong class="gap">Observed gaps:</strong> nothing bounds the file's size. Only the forwarding path logs; frames the broker originates itself (replies, advisories) go through a different send path that was not seen to log.</li>
+<li><strong>Evidence:</strong> rbus src/rtmessage/rtrouted.c:615-695, 2092-2093.</li>
+</ul>
+<h3 id="uc-36-add-a-listener-at-runtime">UC-36 Add a listener at runtime</h3>
+<p><strong>Outcome:</strong> The broker accepts connections on a new address without restarting.</p>
+<ul>
+<li><strong>Trigger:</strong> diag <code>addNewListener tcp://host:port</code> (or unix).</li>
+<li><strong>Reference flow (C):</strong> bind and add the listener; log it. No reply.</li>
+<li><strong>Evidence:</strong> rbus src/rtmessage/rtrouted.c:1313-1323.</li>
+</ul>
+<h3 id="uc-37-interactive-tool">UC-37 Interactive tool</h3>
+<p><strong>Outcome:</strong> An operator can exercise every public function from a shell.</p>
+<ul>
+<li><code>rbuscli</code> is the reference operator tool: single-shot (<code>-g</code>, <code>-s</code>) and interactive. Its usage text (rbuscli.c:485-541) covers most of the public API: get, set, tables, discovery, register, subscribe (with filters, intervals, initial value, raw data), publish, sessions, logging. It is also the most complete worked example of expected behaviour.</li>
+<li><strong>Evidence:</strong> rbus utils/rbuscli/rbuscli.c:60-541, 2954.</li>
+</ul>
+<h2 id="10-group-h-variants">10. Group H: variants</h2>
+<h3 id="uc-38-tcp-clients">UC-38 TCP clients</h3>
+<p><strong>Outcome:</strong> Remote processes use the same services over TCP; admin commands stay local to the host.</p>
+<ul>
+<li>A client connects over <code>tcp://host:port</code> instead of the unix socket (the default for one platform is <code>tcp://127.0.0.1:10001</code>). The broker sets <code>TCP_NODELAY</code> on accepted TCP sockets. Admin diag commands are never allowed from a TCP peer.</li>
+<li><strong class="gap">Observed gaps:</strong> there is no authentication, so any process able to reach the port can register any topic.</li>
+<li><strong>Evidence:</strong> rbus src/rtmessage/rtSocket.c:176-253; src/rtmessage/rtrouted.c:1876-1881, 1272-1291; docs/README.md:121.; conf/rbus_client_rdkc.conf:1; docs/README.md:353</li>
+</ul>
+<h3 id="uc-39-encrypted-transport-out-of-scope-for-v1">UC-39 Encrypted transport (out of scope for v1)</h3>
+<p><strong>Outcome:</strong> Traffic between a client and the broker is encrypted. Not in v1.</p>
+<ul>
+<li>A build option (<code>WITH_SPAKE2</code>, off by default) adds a key exchange and payload encryption between each client and the broker. The Rust broker's plan (<code>docs/PLAN.html</code> section 1) accepts the config key and ignores it with a warning. Recorded here so the design keeps room for it.</li>
+<li><strong>Evidence:</strong> rbus src/rtmessage/rtrouted.c:728-779, 1414-1459; CMakeLists.txt:97.</li>
+</ul>
+<h2 id="10b-group-i-clients-that-use-the-broker-without-the-data-model">10b. Group I: clients that use the broker without the data model</h2>
+<p>These clients never register elements. They send and receive frames by topic string and use the
+broker as a plain router: subscribe, forward, bounce. Part 3 (the contract) must cover them, because
+they exercise the broker's routing rules most directly.</p>
+<h3 id="uc-40-publish-and-subscribe-raw-messages-rbusmessage_">UC-40 Publish and subscribe raw messages (<code>rbusMessage_*</code>)</h3>
+<p><strong>Outcome:</strong> A component receives binary messages published to a topic it listens on, and a sender can ask for confirmation that a listener got the message.</p>
+<ul>
+<li><strong>Actors:</strong> sender component; listener component; broker.</li>
+<li><strong>Trigger:</strong> <code>rbusMessage_AddListener(handle, expression, handler, userData, id)</code> on one side; <code>rbusMessage_Send(handle, message, options)</code> on the other.</li>
+<li><strong>Preconditions:</strong> both components have opened a connection (<a class="uc" href="#uc-04-open-a-connection">UC-04</a>). No element is registered.</li>
+<li><strong>Reference flow (C):</strong>
+  1. [rbus] The listener's library registers <code>expression</code> as a listener route, exactly as <a class="uc" href="#uc-04-open-a-connection">UC-04</a> and <a class="uc" href="#uc-05-register-data-elements">UC-05</a> do (a SUBSCRIBE with no reply wanted). The expression is passed through unchanged.
+  2. [rbus] With <code>RBUS_MESSAGE_NONE</code>, the sender emits one frame to the topic and does not wait.
+  3. [rbus] With <code>RBUS_MESSAGE_CONFIRM_RECEIPT</code>, the sender emits a request frame whose reply topic is its inbox and waits up to <strong>2 s</strong>.
+  4. [broker] Route by the tree to each matching listener.
+  5. [listener, rbus] If the frame is a request, the library answers with a fixed one-byte <code>0</code> <strong>before</strong> it calls the application's handler. The application cannot reply itself.</li>
+<li><strong>Failure paths:</strong> no listener → bounce (<a class="uc" href="#uc-15-the-provider-is-absent">UC-15</a>) → <code>RBUS_ERROR_DESTINATION_NOT_FOUND</code>; no reply in 2 s → timeout.</li>
+<li><strong>Broker's part:</strong> ordinary routing and bounce. It sees arbitrary topics and arbitrary binary payloads.</li>
+<li><strong class="gap">Observed gaps:</strong></li>
+<li>The API is declared only in <code>src/rbus/rbus_message.h</code>, which is not installed. The two sample programs <code>#include &lt;rbus.h&gt;</code>, which has no such declarations, are not built, and the unit test for it is omitted from the build. Whether any deployment uses it is unknown.</li>
+<li>Which reply the sender sees when several listeners match was not traced.</li>
+<li><strong>Evidence:</strong> rbus src/rbus/rbus_message.h:42-151; src/rbus/rbus_message.c:58-101, 120-141, 230-255; src/rbus/CMakeLists.txt:57; sampleapps/message/rbusMessageListener.c:45-59; sampleapps/message/rbusMessageSender.c:33-63; unittests/CMakeLists.txt:80-105.</li>
+</ul>
+<h3 id="uc-41-request-and-response-by-topic-rtconnection">UC-41 Request and response by topic (<code>rtConnection</code>)</h3>
+<p><strong>Outcome:</strong> A client sends a request to a topic and receives the responder's reply, or learns promptly that nobody serves the topic.</p>
+<ul>
+<li><strong>Actors:</strong> requester; responder; broker.</li>
+<li><strong>Trigger:</strong> <code>rtConnection_SendRequest(con, request, topic, &amp;response, timeout)</code> or the binary form <code>rtConnection_SendBinaryRequest</code>.</li>
+<li><strong>Reference flow (C):</strong>
+  1. [responder] <code>rtConnection_AddListener(con, topic, callback, closure)</code>.
+  2. [requester] Send a request frame to <code>topic</code>, reply topic = its inbox, fresh sequence number; wait.
+  3. [broker] Forward to the listener with <code>control_data</code> = the listener's route id.
+  4. [responder] If the frame is a request, call <code>rtConnection_SendResponse(con, request_header, response, timeout)</code>; the reply goes to the request's reply topic with the same sequence number.
+  5. [requester, rtmessage] Match by sequence number and return.</li>
+<li><strong>Failure paths:</strong> undeliverable flag → "object no longer available"; no reply → timeout.</li>
+<li><strong>Examples:</strong> <code>sample_req</code> and <code>sample_res</code> use the topic <code>RDK.MODEL.PROVIDER1</code> over <code>tcp://127.0.0.1:10001</code>, with 2 s and 1 s timeouts.</li>
+<li><strong>Broker's part:</strong> the same as <a class="uc" href="#uc-09-get-one-value">UC-09</a>; the broker cannot tell a data-model get from this.</li>
+<li><strong class="gap">Observed gaps:</strong> the payload is the caller's: an rtMessage (a JSON object) or raw bytes.</li>
+<li><strong>Evidence:</strong> rbus src/rtmessage/rtConnection.h:108-122, 159-173; src/rtmessage/rtConnection.c:894-1055, 1059-1199; sampleapps/rtmessage/sample_req.c:36-58; sampleapps/rtmessage/sample_res.c:27-64.</li>
+</ul>
+<h3 id="uc-42-events-by-topic-with-aliases-and-listener-expressions">UC-42 Events by topic, with aliases and listener expressions</h3>
+<p><strong>Outcome:</strong> A client receives every event frame sent to a topic that matches its listener expression, and a listener can be reachable under extra topic names.</p>
+<ul>
+<li><strong>Actors:</strong> sender; listener; broker.</li>
+<li><strong>Trigger:</strong> <code>rtConnection_SendMessage(con, message, topic)</code> (fire and forget); <code>rtConnection_AddListener(con, expression, ...)</code>; <code>rtConnection_AddAlias(con, existing, alias)</code>.</li>
+<li><strong>Reference flow (C):</strong>
+  1. [listener] Register an expression. A SUBSCRIBE with no reply wanted: <code>{add:1, topic:&lt;expression&gt;, route_id:&lt;id&gt;}</code>.
+  2. [listener] Optionally add an <strong>alias</strong>: another topic for the same route. This is a SUBSCRIBE <strong>request</strong>; the broker replies <code>{result}</code> (<a class="uc" href="#uc-05-register-data-elements">UC-05</a>).
+  3. [sender] Send one frame to a topic.
+  4. [broker] Look up the topic in the tree and forward to each matching route in order.
+  5. [listener, rtmessage] The client library picks the callback by the frame's <code>control_data</code> (the route id), not by matching the topic again.</li>
+<li><strong>Failure paths:</strong> with no matching listener, a frame that is not a request is dropped silently.</li>
+<li><strong>Examples:</strong> <code>sample_send</code> sends to <code>A.B.C</code> and <code>A.B.C.FOO.BAR</code>; <code>sample_recv</code> listens on <code>A.*.C</code> and <code>A.B.C.*</code>; <code>sample_super</code> has a mode for aliases, advisories and every discovery query; <code>rtsend</code> sends one frame from the command line.</li>
+<li><strong class="gap">Observed gaps:</strong></li>
+<li>The routing tree's header says <code>*</code> is supported, but reading <code>getChildByName</code> finds no rule by which a tree node named <code>*</code> matches a concrete topic token. Only a tree node <code>{i}</code> matches an instance number, an <code>[alias]</code> or <code>*</code> <strong>in a query</strong>. So <code>A.*.C</code> in <code>sample_recv</code> appears to register a literal <code>*</code> node. This is a reading of the code, not a run (G19).</li>
+<li><code>&gt;</code> is never used by a client and has no meaning in the tree; it is only a label in the broker's own route names.</li>
+<li><strong>Evidence:</strong> rbus src/rtmessage/rtConnection.h:85-97, 188-240; src/rtmessage/rtConnection.c:1326-1366, 1451-1491, 1946-1952; src/rtmessage/rtRoutingTree.c:115-183, 231, 244-263, 654-672; src/rtmessage/rtRoutingTree.h:28-29; sampleapps/rtmessage/sample_send.c:36-64; sampleapps/rtmessage/sample_recv.c:63-65; sampleapps/rtmessage/sample_super.c:285, 462-594; sampleapps/rtmessage/rtsend.c:137-182.</li>
+</ul>
+<h2 id="11-cross-cutting-facts">11. Cross-cutting facts</h2>
+<h3 id="111-what-the-broker-does-not-do">11.1 What the broker does not do</h3>
+<table>
+<thead>
+<tr>
+<th>Not provided</th>
+<th>Consequence (shown in)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Authentication or access control on normal traffic</td>
+<td>Any client can register any topic, and the first registrant wins. <a class="uc" href="#uc-05-register-data-elements">UC-05</a>, <a class="uc" href="#uc-38-tcp-clients">UC-38</a>.</td>
+</tr>
+<tr>
+<td>Per-client write queue, flow control, short-write retry</td>
+<td>A slow reader may stall the broker (inferred from the write path, not run). <a class="uc" href="#uc-16-the-provider-is-slow-or-stuck">UC-16</a>.</td>
+</tr>
+<tr>
+<td>Idle detection or keepalive</td>
+<td>A silent client holds its routes until its socket errors. <a class="uc" href="#uc-07-a-connected-process-dies">UC-07</a>.</td>
+</tr>
+<tr>
+<td>Signal handling</td>
+<td>SIGTERM leaves stale files and gives clients no notice. <a class="uc" href="#uc-02-stop-the-broker">UC-02</a>.</td>
+</tr>
+<tr>
+<td>Message persistence</td>
+<td>Events and requests during an outage are lost. <a class="uc" href="#uc-08-the-broker-restarts-checked">UC-08</a>.</td>
+</tr>
+<tr>
+<td>Client count limit</td>
+<td>The constant exists but is never enforced; clients above the <code>select</code> descriptor limit are rejected instead. <a class="uc" href="#uc-01-start-the-broker">UC-01</a>.</td>
+</tr>
+<tr>
+<td>Rate limiting</td>
+<td>The only limiter is a once-per-60-s throttle on one log line. <a class="uc" href="#uc-05-register-data-elements">UC-05</a>.</td>
+</tr>
+<tr>
+<td>Replies to diag commands</td>
+<td>Callers cannot confirm the effect. (A <code>HELLO</code> handler exists but is unreachable, <a class="uc" href="#uc-04-open-a-connection">UC-04</a>.) <a class="uc" href="#uc-34-diagnostics">UC-34</a>.</td>
+</tr>
+</tbody>
+</table>
+<p>Each "not provided" row is an absence, established by searching the broker sources for the relevant terms (<code>auth</code>, <code>acl</code>, <code>queue</code>, <code>EAGAIN</code>, <code>keepalive</code>, <code>signal(</code>, <code>sigaction</code>, <code>persist</code>, <code>RTMSG_MAX_CONNECTED_CLIENTS</code>, and similar) and finding none in src/rtmessage/rtrouted.c, rtrouteBase.c and rtrouteBase.h. The one place the write path is visible is src/rtmessage/rtrouted.c:576-597 and 785-801.</p>
+<h3 id="112-limits-and-defaults-that-affect-behaviour">11.2 Limits and defaults that affect behaviour</h3>
+<table>
+<thead>
+<tr>
+<th>Item</th>
+<th>Value</th>
+<th>Where (rbus path:line)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Handles per process</td>
+<td>16</td>
+<td>src/rbus/rbus_handle.h:46</td>
+</tr>
+<tr>
+<td>Topic or reply topic length</td>
+<td>255 chars plus NUL (256 buffer)</td>
+<td>src/rtmessage/rtMessageHeader.h:31</td>
+</tr>
+<tr>
+<td>Registered expression length</td>
+<td>under 128 printable ASCII chars</td>
+<td>src/rtmessage/rtrouted.c:184-202</td>
+</tr>
+<tr>
+<td>Tree depth, tokens per expression</td>
+<td>32 tokens</td>
+<td>src/rtmessage/rtRoutingTree.c:47-48</td>
+</tr>
+<tr>
+<td>Listener slots per client-library connection</td>
+<td>128</td>
+<td>src/rtmessage/rtConnection.c:65</td>
+</tr>
+<tr>
+<td>Callback queue before dropping requests</td>
+<td>25</td>
+<td>src/rtmessage/rtConnection.c:66, 1774-1783</td>
+</tr>
+<tr>
+<td>Broker read buffer</td>
+<td>8 KiB, grows for larger payloads</td>
+<td>src/rtmessage/rtrouteBase.h:18; src/rtmessage/rtrouted.c:1764-1780</td>
+</tr>
+<tr>
+<td>Get / set / multi-set / wildcard get timeouts</td>
+<td>15 s / 15 s / 60 s / 120 s</td>
+<td>src/rbus/rbus_handle.c:30-33</td>
+</tr>
+<tr>
+<td>Discovery and fire-and-forget timeout</td>
+<td>1 s</td>
+<td>src/core/rbuscore.c:42</td>
+</tr>
+<tr>
+<td>Alias registration timeout</td>
+<td>6 s</td>
+<td>src/rtmessage/rtConnection.c:1482</td>
+</tr>
+<tr>
+<td>Connect retries, interval</td>
+<td>3, 1 s</td>
+<td>src/rtmessage/rtConnection.c:78-82, 396</td>
+</tr>
+<tr>
+<td>Reader reconnect interval</td>
+<td>5 s, forever</td>
+<td>src/rtmessage/rtConnection.c:2024</td>
+</tr>
+<tr>
+<td>Subscribe retry</td>
+<td>1 s doubling to 60 s, budget 10 min</td>
+<td>src/rbus/rbus_handle.h:32-33; src/rbus/rbus_asyncsubscribe.c:197-203</td>
+</tr>
+<tr>
+<td>Value-change poll</td>
+<td>2 s</td>
+<td>src/rbus/rbus_handle.h:34</td>
+</tr>
+<tr>
+<td>Broker select timeout</td>
+<td>10 s</td>
+<td>src/rtmessage/rtrouted.c:2106</td>
+</tr>
+<tr>
+<td>Route ids</td>
+<td>listener ids from 10000; subscription ids from 3; inbox is 1; advisory is 2</td>
+<td>src/rtmessage/rtConnection.c:67, 248; src/rbus/rbus_subscriptions.c:129; src/core/rbuscore.h:34</td>
+</tr>
+</tbody>
+</table>
+<h3 id="113-files-and-names">11.3 Files and names</h3>
+<table>
+<thead>
+<tr>
+<th>Path</th>
+<th>Writer</th>
+<th>Purpose</th>
+<th>Where (rbus path:line)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>/tmp/rtrouted</code></td>
+<td>broker</td>
+<td>Default unix socket.</td>
+<td>src/rtmessage/rtrouted.c:2076-2080; src/core/rbuscore.c:314</td>
+</tr>
+<tr>
+<td><code>/tmp/rtrouted.pid</code></td>
+<td>broker</td>
+<td>Single-instance lock.</td>
+<td>src/rtmessage/rtrouted.c:1940-1953</td>
+</tr>
+<tr>
+<td><code>/tmp/.rbus/&lt;pid&gt;_&lt;componentId&gt;</code></td>
+<td>each component</td>
+<td>Liveness marker used by the subscription cache.</td>
+<td>src/rbus/rbus.c:2977-2982, 3038-3045; src/rbus/rbus_subscriptions.c:627-638</td>
+</tr>
+<tr>
+<td><code>/tmp/rbus_subs_&lt;component&gt;</code></td>
+<td>each provider</td>
+<td>Subscription cache.</td>
+<td>src/rbus/rbus_subscriptions.c:35; src/rbus/rbus_handle.h:31</td>
+</tr>
+<tr>
+<td><code>/tmp/rtrouted_traffic_monitor</code></td>
+<td>broker</td>
+<td>Traffic log.</td>
+<td>src/rtmessage/rtrouted.c:615-695</td>
+</tr>
+<tr>
+<td><code>/tmp/rbus_&lt;prog&gt;_timeout_{get,set,get_wildcard_query,setMulti}</code></td>
+<td>operator</td>
+<td>Per-program timeout overrides, in seconds.</td>
+<td>src/rbus/rbus_handle.c:256-289</td>
+</tr>
+<tr>
+<td><code>/etc/rtrouted.conf</code></td>
+<td>operator</td>
+<td>Broker config (JSON: <code>listeners[].uri</code>, <code>log_level</code>, <code>spake2plus</code>).</td>
+<td>src/rtmessage/rtrouted.c:286-413, 1921, 2066-2090</td>
+</tr>
+<tr>
+<td><code>/etc/rbus_client.conf</code></td>
+<td>operator</td>
+<td>Client broker address.</td>
+<td>src/core/rbuscore.c:520-559</td>
+</tr>
+<tr>
+<td><code>/nvram/rbus_disable</code></td>
+<td>operator</td>
+<td>Disables rbus for clients (some builds).</td>
+<td>src/core/rbuscore.c:2329-2347</td>
+</tr>
+<tr>
+<td><code>/nvram/rtrouted_traffic_monitor</code></td>
+<td>operator</td>
+<td>Enables the traffic monitor at start.</td>
+<td>src/rtmessage/rtrouted.c:2092-2093</td>
+</tr>
+<tr>
+<td><code>/tmp/rbus_stopped</code></td>
+<td>init</td>
+<td>Written on broker stop; watched by the monitor unit.</td>
+<td>conf/rbus.service:26; conf/rbus_monitor.path:4-9</td>
+</tr>
+</tbody>
+</table>
+<h3 id="114-which-layer-owns-what">11.4 Which layer owns what</h3>
+<p>This table is a summary of section 0.4 and the use cases above, not a separately cited fact.</p>
+<table>
+<thead>
+<tr>
+<th>Concern</th>
+<th>rtmessage</th>
+<th>rbuscore</th>
+<th>rbus</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Frames, sequence numbers, request/response matching</td>
+<td>yes</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Reconnect and listener replay</td>
+<td>yes</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Route registration, aliases</td>
+<td>message</td>
+<td>calls</td>
+<td>calls</td>
+</tr>
+<tr>
+<td>RPC envelope (get, set, rpc, subscribe)</td>
+<td></td>
+<td>yes</td>
+<td></td>
+</tr>
+<tr>
+<td>Event fan-out to subscribers</td>
+<td></td>
+<td>yes (core)</td>
+<td>yes (library state)</td>
+</tr>
+<tr>
+<td>Element tree, tables, handlers</td>
+<td></td>
+<td></td>
+<td>yes</td>
+</tr>
+<tr>
+<td>Typed values, properties, filters</td>
+<td></td>
+<td></td>
+<td>yes</td>
+</tr>
+<tr>
+<td>Subscriptions, cache, value-change, interval</td>
+<td></td>
+<td></td>
+<td>yes</td>
+</tr>
+<tr>
+<td>Sessions, timeouts</td>
+<td></td>
+<td></td>
+<td>yes</td>
+</tr>
+<tr>
+<td>Routing, bounce, advisories, discovery, diag</td>
+<td>broker</td>
+<td></td>
+<td></td>
+</tr>
+</tbody>
+</table>
+<h3 id="115-programs-that-read-broker-visible-behaviour">11.5 Programs that read broker-visible behaviour</h3>
+<p>These are the first places a change to the broker's observable behaviour would show. Part 3 should
+turn them into the contract tests. The unit tests listed under bounce and discovery run against a
+real broker; two files named in the investigation (<code>unittests/rbusMessageTest.cpp</code>, <code>sampleapps/message/</code>) are not built.</p>
+<table>
+<thead>
+<tr>
+<th>Behaviour</th>
+<th>Programs that read it</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Undeliverable bounce</td>
+<td>test/rbus/consumer/methods.c:324-330; unittests/rbusApiNegTest.cpp:967-968; unittests/rbusConsumer.cpp:481, 555; unittests/rbusFunctionalityTest.cpp:134; sampleapps/consumer/rbusDmlBlockingConsumer.c:69-70; sampleapps/rtmessage/sample_req.c:46-49</td>
+</tr>
+<tr>
+<td>Advisory format</td>
+<td>sampleapps/rtmessage/sample_super.c:580-581; unittests/rbus_unit_stresstest_server.cpp:1128-1160 (through src/core/rbuscore.c:1267-1299). No other program in test/, unittests/ or utils/ was found reading advisories (searched <code>RTMSG_ADVISE</code>, <code>rtAdvise</code>, <code>ADVISORY</code>).</td>
+</tr>
+<tr>
+<td>SUBSCRIBE reply <code>{result}</code></td>
+<td>Read only by <code>rtConnection_AddAlias</code> (src/rtmessage/rtConnection.c:1482-1491), which <code>rbus_addElement</code> calls; see test/core/sample_event_server.c:112-121, test/core/loadtest.cpp:143, test/core/sample_wildcard_server.c:113-115, sampleapps/rtmessage/sample_super.c:569</td>
+</tr>
+<tr>
+<td>Discovery replies</td>
+<td>sampleapps/rtmessage/sample_super.c:106, 156, 197, 243; test/core/sample_wildcard_client.c:57; test/core/test_obj_lookup.c:110; unittests/rbusApiNegTest.cpp:104, 116; unittests/rbusConsumer.cpp:859-895; unittests/rbus_unit_stresstest_server.cpp:177-183, 835-945</td>
+</tr>
+</tbody>
+</table>
+<p>Programs that open the broker connection directly with <code>rtConnection_Create*</code>: unittests/rbus_unit_test_server.cpp:1093, 1111, 1128, 1141; src/rtmessage/rtsub.c:93; src/rtmessage/diag_probe.c:68; utils/dataProvider/dmProviderDatabase.cpp:68; utils/dataProvider/dmProviderHost.cpp:87.</p>
+<h2 id="12-observed-gaps-collected">12. Observed gaps, collected</h2>
+<p>G14 to G17 were found while porting the broker (M2) and have tests in this repo; their rows in <code>docs/PLAN.html</code> section 6 give the full reasoning, which was checked there against a C oracle where noted (that file is in this repo, not in the rbus tree). These are facts about the reference, not decisions. Part 2 decides the response to each; part 3
+decides which a client may depend on.</p>
+<table>
+<thead>
+<tr>
+<th>ID</th>
+<th>Gap</th>
+<th>Use cases</th>
+<th>Effect on clients</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>G1</td>
+<td>Element routes are not restored after a broker restart.</td>
+<td><a class="uc" href="#uc-08-the-broker-restarts-checked">UC-08</a></td>
+<td>Healthy providers look absent until they re-register.</td>
+</tr>
+<tr>
+<td>G2</td>
+<td>Provider-side cleanup for a crashed subscriber is never wired (src/rbus/rbus.c:3253-3266, <code>#if 0</code>).</td>
+<td><a class="uc" href="#uc-25-a-subscriber-crashes-checked">UC-25</a></td>
+<td>The provider keeps the subscription. It then probably publishes events nobody will receive (inferred, not run).</td>
+</tr>
+<tr>
+<td>G3</td>
+<td>No ownership check on topic registration; first registrant wins.</td>
+<td><a class="uc" href="#uc-05-register-data-elements">UC-05</a>, <a class="uc" href="#uc-38-tcp-clients">UC-38</a></td>
+<td>Any client can take over a name or <code>_RTROUTED.INBOX.SUBSCRIBE</code>.</td>
+</tr>
+<tr>
+<td>G4</td>
+<td>The broker has no per-client write queue or flow control (the client library has a callback queue, <a class="uc" href="#uc-16-the-provider-is-slow-or-stuck">UC-16</a>, which is a different thing).</td>
+<td><a class="uc" href="#uc-16-the-provider-is-slow-or-stuck">UC-16</a></td>
+<td>Head-of-line blocking; lost frames on short writes.</td>
+</tr>
+<tr>
+<td>G5</td>
+<td>No signal handling or stop notice.</td>
+<td><a class="uc" href="#uc-02-stop-the-broker">UC-02</a></td>
+<td>Stale files; clients learn of a stop from a read failure.</td>
+</tr>
+<tr>
+<td>G6</td>
+<td>No idle detection.</td>
+<td><a class="uc" href="#uc-07-a-connected-process-dies">UC-07</a></td>
+<td>A silent client keeps its routes.</td>
+</tr>
+<tr>
+<td>G7</td>
+<td>Listener bind failure is ignored.</td>
+<td><a class="uc" href="#uc-01-start-the-broker">UC-01</a></td>
+<td>A broker with no listeners looks healthy.</td>
+</tr>
+<tr>
+<td>G8</td>
+<td>One global session with no timeout.</td>
+<td><a class="uc" href="#uc-12-coordinated-set-through-a-session">UC-12</a></td>
+<td>A crashed holder blocks sessions.</td>
+</tr>
+<tr>
+<td>G9</td>
+<td>Diag commands have no reply, and the <code>HELLO</code> handler is unreachable because its topic is never registered.</td>
+<td><a class="uc" href="#uc-34-diagnostics">UC-34</a>, <a class="uc" href="#uc-03-supervise-the-broker">UC-03</a>, <a class="uc" href="#uc-04-open-a-connection">UC-04</a></td>
+<td>A caller cannot confirm a diag effect.</td>
+</tr>
+<tr>
+<td>G10</td>
+<td>Two of four discovery replies lack <code>result</code>.</td>
+<td>Group F</td>
+<td>Client must special-case.</td>
+</tr>
+<tr>
+<td>G11</td>
+<td>The subscription cache is in <code>/tmp</code> and keyed by pid.</td>
+<td><a class="uc" href="#uc-24-a-provider-restarts-and-subscriptions-return">UC-24</a></td>
+<td>Lost on reboot; a reused pid can look alive.</td>
+</tr>
+<tr>
+<td>G12</td>
+<td>The documented value-change period differs from the code.</td>
+<td><a class="uc" href="#uc-21-value-change-events">UC-21</a></td>
+<td>Consumers may expect the wrong rate.</td>
+</tr>
+<tr>
+<td>G13</td>
+<td><code>-d</code> and <code>-r</code> behave differently from their help text (-d: src/rtmessage/rtrouted.c:176, 2014-2016; -r: help at 178, but the route is never added to the tree and its handler writes the traffic-monitor file, 625, 2026-2033); the client limit is not enforced (src/rtmessage/rtrouteBase.h:15); the listener array can overflow (rtrouted.c:2012).</td>
+<td><a class="uc" href="#uc-01-start-the-broker">UC-01</a></td>
+<td>Operator surprise.</td>
+</tr>
+<tr>
+<td>G14</td>
+<td>A frame with an empty payload is never dispatched; that client's stream appears to stall. After the header is read with no payload bytes remaining, the early return at src/rtmessage/rtrouted.c:1663 runs before the switch that dispatches (1789), and the dispatch case is reached only after a <code>recv</code>.</td>
+<td>Wire level</td>
+<td>The Rust broker already diverges (D1).</td>
+</tr>
+<tr>
+<td>G15</td>
+<td>Removing a route that was added more than once to <code>_RTROUTED.ADVISORY</code> drops one entry and leaves the rest pointing at a freed route.</td>
+<td><a class="uc" href="#uc-05-register-data-elements">UC-05</a>, <a class="uc" href="#uc-07-a-connected-process-dies">UC-07</a></td>
+<td>Memory-safety defect (D15; src/rtmessage/rtRoutingTree.c:384).</td>
+</tr>
+<tr>
+<td>G16</td>
+<td>Dispatch walks a route list that a SUBSCRIBE handler can change, and can follow recycled list items.</td>
+<td><a class="uc" href="#uc-05-register-data-elements">UC-05</a></td>
+<td>Memory-safety defect (D16; src/rtmessage/rtRoutingTree.c:107-112, 382-389).</td>
+</tr>
+<tr>
+<td>G17</td>
+<td>A truncated request body is parsed from a read buffer that is not cleared, so bytes of an earlier frame can complete it.</td>
+<td>Wire level</td>
+<td>Behaviour depends on earlier traffic (D17; src/rtmessage/rtMessage.c:107-127, src/rtmessage/rtrouted.c:1613-1619, 1785-1804).</td>
+</tr>
+<tr>
+<td>G18</td>
+<td>The <code>rbusMessage_*</code> pub/sub API is not in the installed header, its samples are not built and its unit test is not built (src/rbus/rbus_message.h; src/rbus/CMakeLists.txt:57; sampleapps/CMakeLists.txt; unittests/CMakeLists.txt:80-105).</td>
+<td><a class="uc" href="#uc-40-publish-and-subscribe-raw-messages-rbusmessage_">UC-40</a></td>
+<td>Unknown whether anyone uses it; decides whether it is in the v1 contract.</td>
+</tr>
+<tr>
+<td>G19</td>
+<td>Listener expressions containing <code>*</code> appear to register a literal <code>*</code> node; only <code>{i}</code> table nodes match <code>*</code> in a query (src/rtmessage/rtRoutingTree.c:231, 256). Read, not run.</td>
+<td><a class="uc" href="#uc-42-events-by-topic-with-aliases-and-listener-expressions">UC-42</a></td>
+<td>The <code>A.*.C</code> sample may not behave as its author expected.</td>
+</tr>
+</tbody>
+</table>
+<h2 id="13-open-questions-for-part-2-component-design">13. Open questions for part 2 (component design)</h2>
+<ol>
+<li>Should the broker restore element routes itself after a restart (for example by asking clients to re-announce), or should the client library re-register (G1)?</li>
+<li>Should the broker enforce ownership of names (G3)? What would a client that relies on today's behaviour lose?</li>
+<li>What should happen to a client whose write queue is full: disconnect (the plan's current rule), or drop frames and tell it (G4)?</li>
+<li>Is the single-session model (G8) a contract clients depend on, or an accident?</li>
+<li>Which gaps are the broker's to fix, and which belong in the client library (G2, G11, G12)? The Rust broker repo cannot change the C client library, but <code>rbus-rs</code> can.</li>
+<li>Does the Rust design need to serve C clients unchanged for every use case here, or only for the ones real deployments use? Part 3 needs evidence from the recorded fixtures and from the target platforms.</li>
+<li>Does any deployment use the raw-topic clients (<a class="uc" href="#uc-40-publish-and-subscribe-raw-messages-rbusmessage_">UC-40</a> to <a class="uc" href="#uc-42-events-by-topic-with-aliases-and-listener-expressions">UC-42</a>)? If not, the contract can still cover them cheaply because they use only routing, but the tests and the samples do not need to.</li>
+</ol>
+<h2 id="14-what-this-document-has-not-covered">14. What this document has not covered</h2>
+<ul>
+<li>The wire format itself (part 3) and the Rust crate design (part 4).</li>
+<li>Value types, object and property encodings (<code>rbus_value.h</code>, <code>rbus_object.h</code>, <code>rbus_property.h</code>), raw-data subscribe, and OpenTelemetry trace context. They are named here but not described.</li>
+<li>Build-time variants: round-trip timing, benchmarking, RDK logger, desktop mode.</li>
+<li><code>utils/dataProvider</code>, <code>rtsub</code> and the code generator under <code>utils/codegen</code>. They are named as raw-topic or provider users but were not read.</li>
+<li>Behaviour under a real C broker run. Nothing here was observed at run time.</li>
+</ul>
+</main>
+</div>
+</body>
+</html>
