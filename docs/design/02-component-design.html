@@ -136,6 +136,18 @@ document departs from C, the departure is called out so part 3 can record it.</p
 <td>Closes the SUBSCRIBE takeover (G3) without changing what real clients can do.</td>
 </tr>
 <tr>
+<td>DD-3</td>
+<td>An owner has <strong>10 minutes</strong> after a restart to reclaim its aliases (section 5, A6).</td>
+<td>project owner</td>
+<td>Unclaimed entries are dropped after that.</td>
+</tr>
+<tr>
+<td>DD-4</td>
+<td>A <strong>TCP</strong> peer is identified by its IP address, together with the rest of the owner key (section 5, A1).</td>
+<td>project owner</td>
+<td>TCP clients get recovery too; the risk in R-E is accepted.</td>
+</tr>
+<tr>
 <td>DD-0</td>
 <td>The Rust broker serves <strong>unchanged C clients</strong> for every use case in part 1 that a deployment uses. The C source and recorded traffic are the test of that.</td>
 <td>standing project rule</td>
@@ -351,7 +363,7 @@ unroutable until the provider re-registers, and nothing prompts it to.</p>
 <li><strong>A3. Restore.</strong> At startup, every loaded entry becomes <strong>pending</strong>. One that has no deadline gets one; one that has a deadline keeps it. The shell writes the snapshot with these deadlines <strong>before</strong> it accepts connections. If that write fails, the broker logs it and starts with an empty store, so a failing disk cannot renew the window.</li>
 <li><strong>A4. Re-attach.</strong> When a client subscribes a route and all four parts of an owner key match a pending entry, add the pending aliases to that route, in their original order, subject to A5. Each alias added this way is marked <strong>restored</strong>. The claimed entry is live again and its deadline is cleared, so a later restart starts a new window.</li>
 <li><strong>A5. No stealing.</strong> An alias is re-attached only if its name is still free. If another client has registered it in the meantime, skip it and log. Re-attached aliases are subject to section 6. The exact topic <code>_RTROUTED.ADVISORY</code> is the exception: C never treats it as a duplicate (rbus src/rtmessage/rtRoutingTree.c:567-579), and each registration produces a delivery. So every recorded occurrence is restored, and a successful removal drops all of that owner's occurrences.</li>
-<li><strong>A6. Expire.</strong> A pending entry not claimed by its deadline (proposed: 10 minutes after the first restart that made it pending) is dropped. The snapshot stores the deadline on the machine's boot clock, so further restarts do not extend it. The core's event time has its own origin, so the shell converts each stored deadline to it. The core checks the deadline before matching a subscription, and otherwise drops expired entries on the next event. No tick event is needed.</li>
+<li><strong>A6. Expire.</strong> A pending entry not claimed by its deadline (10 minutes after the first restart that made it pending, DD-3) is dropped. The snapshot stores the deadline on the machine's boot clock, so further restarts do not extend it. The core's event time has its own origin, so the shell converts each stored deadline to it. The core checks the deadline before matching a subscription, and otherwise drops expired entries on the next event. No tick event is needed.</li>
 <li><strong>A7. Accept the owner's own re-registration.</strong> A client may register its elements again after reconnecting; <code>rbus-rs</code> does (rbus-rs crates/rbus/src/conn.rs:448-470). C answers a second add of a name with "duplicate entry" (1001) even from the same route (rbus src/rtmessage/rtRoutingTree.c:567), and <code>rbus-rs</code> then gives the element up (conn.rs:439-442). So: an add of a <strong>restored</strong> alias, in its <strong>original spelling</strong>, by the route that holds it returns success, changes nothing, and clears the mark. A different spelling that reaches the same node is not a replay and keeps C's answer, as does every other duplicate. Advisory registrations are never suppressed this way. This is a <strong>new divergence</strong>.</li>
 <li><strong>A8. Same boot only.</strong> The snapshot carries the machine's boot id. The shell discards a snapshot from another boot (or with no id), because inbox names, route ids and process ids repeat across boots.</li>
 <li><strong>A9. Lifetime.</strong> Recoverable entries are separate from live routes. A client that closes for any reason <strong>other than the broker stopping</strong> loses its entries, as it loses its aliases in C. A close because the broker is stopping removes the live routes but keeps the entries.</li>
@@ -516,11 +528,10 @@ lists the log lines that tools or tests match on, if any. Metrics are not in sco
 <h2 id="10-open-items">10. Open items</h2>
 <ol>
 <li><strong>The error code</strong> for a rejected reserved name (N2). Part 3.</li>
-<li><strong>The expiry default</strong> (A6) and the snapshot path. Proposed: 10 minutes and a path under <code>/tmp</code>.</li>
+<li><strong>The snapshot path.</strong> Proposed: a path under <code>/tmp</code>.</li>
 <li><strong>A real health check</strong> (G9): what a supervisor could observe without a wire change. Deferred.</li>
 <li><strong>Which C flags</strong> (G13) deployments actually pass. Needs the units and config of the target platforms.</li>
 <li><strong>TCP keepalive</strong> (G6): include in v1, or later?</li>
-<li><strong>TCP owners</strong> (R-E): accept the weaker identity (proposed), or persist aliases for unix peers only?</li>
 <li><strong>The proposals in this document</strong> that the owner has not yet confirmed (everything not listed in section 0.1).</li>
 </ol>
 </main>
