@@ -62,8 +62,8 @@ Out of scope for the broker (they belong to the client library, to separate serv
                           +-------------------------------+
 ```
 
-The three crates are the ones the plan already has. This design adds responsibilities to each, not
-new crates.
+This design adds responsibilities to the plan's three parts. The crates that hold them are set by
+`06-architecture.md`, which adds an interface crate and the client crates.
 
 ## 2. Components
 

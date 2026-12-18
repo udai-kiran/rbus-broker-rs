@@ -112,6 +112,8 @@ subscriptions, discovery, raw-topic messaging, TCP. That is UC-04 to UC-33, UC-3
 (UC-37, later), encryption (UC-39), and source compatibility with the C API.</p>
 <p>Must interoperate with unchanged C providers, C consumers, <code>rtrouted</code> and <code>rtrouted-rs</code>.</p>
 <h2 id="2-crates">2. Crates</h2>
+<p><strong>Revised by <code>06-architecture.md</code>:</strong> <code>rbus-link</code> takes its stream kinds, frame reading and writing and
+queue limit from <code>rbus-transport</code>, and the client crates live in this workspace.</p>
 <pre><code class="language-text">rbus-client   async public API: Bus, consumer, provider, events, discovery       tokio
    |  \
    |   rbus-model   element tree, tables, provider dispatch, subscriptions       no I/O, no clock
@@ -125,8 +127,8 @@ rbus-wire     frames, control messages, bodies, values, events, filters, status 
   It is <code>crates/rbus-wire</code>, taken from <code>rbus-rs</code>.</li>
 <li><code>rbus-model</code> follows the broker's shape: inputs in, outputs out, time passed in.</li>
 <li><code>rbus-link</code> is public: it is what raw-topic programs use (UC-40 to UC-42).</li>
-<li>Crate names are working names; <code>rbus</code> is taken by the published crate <strong>[Open]</strong>. So is where the
-  workspace lives; proposed: one workspace with the broker and <code>rbus-wire</code> <strong>[Open]</strong>.</li>
+<li>Crate names are working names; <code>rbus</code> is taken by the published crate <strong>[Open]</strong>. The crates live in
+  this workspace.</li>
 <li>Rules as for the broker: <code>#![forbid(unsafe_code)]</code>, pure-Rust dependencies, Linux first.</li>
 </ul>
 <h2 id="3-rbus-link">3. <code>rbus-link</code></h2>
@@ -434,7 +436,7 @@ pub struct SetOptions { pub session: u32, pub commit: bool }   // 0 = no session
 pub struct Session { pub id: u32, /* holds its component, so the link stays open */ }
 impl Session { pub async fn close(self) -&gt; Result&lt;()&gt;; }        // Drop closes in the background
 
-pub struct Subscription; // impl Stream&lt;Item = Result&lt;Sample, EventError&gt;&gt;; unsubscribes on drop
+pub struct Subscription; // async fn next() -&gt; Option&lt;Result&lt;Sample, EventError&gt;&gt;; unsubscribes on drop
 pub enum Sample { Event(Event), Raw { topic: Bytes, data: Bytes } }
 pub struct Model;        // builder: property, table, event, method, each with handlers
 pub struct Registration; // publish, publish_raw, add_row, remove_row; unregisters on drop
@@ -696,8 +698,8 @@ them (5.5).</p>
 </thead>
 <tbody>
 <tr>
-<td>Where the client lives, and crate names</td>
-<td>one workspace with the broker and <code>rbus-wire</code>; names as above</td>
+<td>Crate names</td>
+<td>as above</td>
 </tr>
 </tbody>
 </table>

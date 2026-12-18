@@ -29,6 +29,9 @@ Must interoperate with unchanged C providers, C consumers, `rtrouted` and `rtrou
 
 ## 2. Crates
 
+**Revised by `06-architecture.md`:** `rbus-link` takes its stream kinds, frame reading and writing and
+queue limit from `rbus-transport`, and the client crates live in this workspace.
+
 ```text
 rbus-client   async public API: Bus, consumer, provider, events, discovery       tokio
    |  \
@@ -43,8 +46,8 @@ rbus-wire     frames, control messages, bodies, values, events, filters, status 
   It is `crates/rbus-wire`, taken from `rbus-rs`.
 - `rbus-model` follows the broker's shape: inputs in, outputs out, time passed in.
 - `rbus-link` is public: it is what raw-topic programs use (UC-40 to UC-42).
-- Crate names are working names; `rbus` is taken by the published crate **[Open]**. So is where the
-  workspace lives; proposed: one workspace with the broker and `rbus-wire` **[Open]**.
+- Crate names are working names; `rbus` is taken by the published crate **[Open]**. The crates live in
+  this workspace.
 - Rules as for the broker: `#![forbid(unsafe_code)]`, pure-Rust dependencies, Linux first.
 
 ## 3. `rbus-link`
@@ -353,7 +356,7 @@ pub struct SetOptions { pub session: u32, pub commit: bool }   // 0 = no session
 pub struct Session { pub id: u32, /* holds its component, so the link stays open */ }
 impl Session { pub async fn close(self) -> Result<()>; }        // Drop closes in the background
 
-pub struct Subscription; // impl Stream<Item = Result<Sample, EventError>>; unsubscribes on drop
+pub struct Subscription; // async fn next() -> Option<Result<Sample, EventError>>; unsubscribes on drop
 pub enum Sample { Event(Event), Raw { topic: Bytes, data: Bytes } }
 pub struct Model;        // builder: property, table, event, method, each with handlers
 pub struct Registration; // publish, publish_raw, add_row, remove_row; unregisters on drop
@@ -544,4 +547,4 @@ Open:
 
 | Item | Proposed |
 | --- | --- |
-| Where the client lives, and crate names | one workspace with the broker and `rbus-wire`; names as above |
+| Crate names | as above |

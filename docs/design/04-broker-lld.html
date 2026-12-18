@@ -108,6 +108,8 @@ decided in part 2 or PLAN, including the [P3] ones.</p>
 <p>Audience: agents and engineers implementing the broker. <code>04-broker-lld.html</code> is generated from this
 file; edit only this file.</p>
 <h2 id="1-crates-and-modules">1. Crates and modules</h2>
+<p><strong>Revised by <code>06-architecture.md</code>:</strong> the crate layout, the transport's public interface (section 4.1)
+and where effects are split. The modules and behaviour below still apply.</p>
 <p>The three crates of PLAN section 3.1 stay. "M2" marks code that exists.</p>
 <table>
 <thead>
@@ -615,8 +617,8 @@ reader task (per client)  --Frame | ReadEnd---------+--&gt; core task --try_send
 writer task (per client)  --WriteFailed-------------+        |                  (per client)
 ServerHandle              --Listen | Stop-----------+        +--&gt; Effects channels
 </code></pre>
-<p>One bounded inbound channel feeds the core task. Readers may wait on it (that pushes back on the
-sending client only). The core task never waits: writer queues use <code>try_send</code>, effect channels drop
+<p>One bounded inbound channel feeds the core task. When it is full, every reader waits its turn, so a
+core that falls behind slows all clients. The core task never waits: writer queues use <code>try_send</code>, effect channels drop
 or overwrite.</p>
 <p>Per client the core task keeps:</p>
 <pre><code class="language-rust">struct ClientLink {

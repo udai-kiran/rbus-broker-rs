@@ -1,0 +1,401 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>rbus: crates, transports and components</title>
+<style>
+:root {
+  --bg:#fbfaf7; --fg:#1f2328; --muted:#5b6470; --line:#dcd8cf; --card:#fff;
+  --accent:#9a3412; --accent-soft:#fdf0e6; --gap:#b42318; --gap-soft:#fdecea; --ok:#146c43; --ok-soft:#e6f4ec;
+  --code:#f3f1ec;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg:#17181a; --fg:#e6e3dc; --muted:#a09b90; --line:#33322e; --card:#1e1f21;
+    --accent:#f0a36b; --accent-soft:#2b2119; --gap:#f1998f; --gap-soft:#2c1a18; --ok:#7bd1a3; --ok-soft:#14261d; --code:#26272a; }
+}
+* { box-sizing:border-box; }
+body { margin:0; background:var(--bg); color:var(--fg);
+  font:16px/1.6 -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif; }
+.wrap { display:grid; grid-template-columns:290px minmax(0,1fr); gap:40px; max-width:1320px; margin:0 auto; padding:28px 24px 80px; }
+nav { position:sticky; top:16px; align-self:start; max-height:calc(100vh - 32px); overflow:auto;
+  border-right:1px solid var(--line); padding-right:16px; font-size:13.5px; }
+nav strong { display:block; margin-bottom:8px; color:var(--muted); text-transform:uppercase; letter-spacing:.06em; font-size:11.5px; }
+nav ul { list-style:none; margin:0; padding-left:0; }
+nav ul ul { padding-left:12px; border-left:1px solid var(--line); margin:2px 0 6px 4px; }
+nav li { margin:1px 0; }
+nav a { color:var(--fg); text-decoration:none; display:block; padding:1px 4px; border-radius:4px; }
+nav a:hover { background:var(--accent-soft); color:var(--accent); }
+main { min-width:0; }
+h1 { font-size:2rem; line-height:1.2; margin:.2em 0 .4em; }
+h2 { font-size:1.45rem; margin:2.2em 0 .6em; padding-bottom:.25em; border-bottom:2px solid var(--line); }
+h3 { font-size:1.12rem; margin:2em 0 .5em; padding:.45em .7em; background:var(--card);
+  border:1px solid var(--line); border-left:4px solid var(--accent); border-radius:6px; scroll-margin-top:12px; }
+h4 { font-size:1rem; margin:1.4em 0 .3em; color:var(--muted); }
+p, li { max-width:78ch; }
+a { color:var(--accent); }
+a.uc { text-decoration:none; font-weight:600; font-variant-numeric:tabular-nums; border-bottom:1px dotted var(--accent); }
+code { background:var(--code); padding:.08em .35em; border-radius:4px; font:0.9em ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+pre { background:var(--code); padding:12px 14px; border-radius:8px; overflow:auto; border:1px solid var(--line); }
+pre code { background:none; padding:0; }
+table { border-collapse:collapse; width:100%; margin:1em 0; font-size:14.5px; background:var(--card);
+  border:1px solid var(--line); border-radius:8px; display:block; overflow-x:auto; }
+th, td { border:1px solid var(--line); padding:6px 10px; text-align:left; vertical-align:top; }
+th { background:var(--accent-soft); font-weight:650; white-space:nowrap; }
+td code { white-space:nowrap; }
+ul, ol { padding-left:1.4em; }
+li > ul, li > ol { margin:.25em 0; }
+strong.gap { color:var(--gap); }
+.chk { font-size:.7rem; font-weight:700; letter-spacing:.04em; text-transform:uppercase; color:var(--ok);
+  background:var(--ok-soft); padding:2px 7px; border-radius:99px; vertical-align:middle; margin-left:6px; white-space:nowrap; }
+.banner { background:var(--accent-soft); border:1px solid var(--line); border-left:4px solid var(--accent);
+  padding:10px 14px; border-radius:6px; margin:0 0 1.2em; font-size:14.5px; }
+@media (max-width:900px) { .wrap { grid-template-columns:1fr; } nav { position:static; max-height:none; border-right:0;
+  border-bottom:1px solid var(--line); padding-bottom:12px; } }
+@media print { nav { display:none; } .wrap { display:block; } h3 { break-after:avoid; } body { background:#fff; color:#000; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+<nav><strong>Contents</strong><div class="toc">
+<ul>
+<li><a href="#1-goals">1. Goals</a></li>
+<li><a href="#2-crates">2. Crates</a></li>
+<li><a href="#3-the-handler-interface">3. The handler interface</a></li>
+<li><a href="#4-stream-kinds-and-several-transports">4. Stream kinds and several transports</a></li>
+<li><a href="#5-the-server">5. The server</a></li>
+<li><a href="#6-components-with-their-own-state">6. Components with their own state</a></li>
+<li><a href="#7-testing-the-decisions">7. Testing the decisions</a></li>
+<li><a href="#8-order-of-work">8. Order of work</a></li>
+<li><a href="#9-not-doing">9. Not doing</a></li>
+</ul>
+</div>
+</nav>
+<main>
+<div class="banner">Generated from <code>06-architecture.md</code> by <code>build_html.py</code>. Edit the Markdown, not this page.</div>
+<h1 id="rbus-crates-transports-and-components">rbus: crates, transports and components</h1>
+<p>Status: <strong>draft 2</strong>. Draft 1 had one external review; the changes made for it are not re-reviewed. It comes after <code>04-broker-lld.md</code> and <code>05-client-lld.md</code>
+and <strong>replaces what they, part 2 and PLAN section 3 say about crate layout and transport structure</strong>.
+It changes no behaviour a C program can observe: part 3 (<code>03-contract.md</code>) is unchanged.</p>
+<p>Audience: agents and engineers. <code>06-architecture.html</code> is generated from this file; edit only this file.</p>
+<h2 id="1-goals">1. Goals</h2>
+<p>From the owner:</p>
+<ul>
+<li><code>main</code> only brings up the app; the router and the client each have an app that brings up transports.</li>
+<li>A transport calls back into whatever handles the events.</li>
+<li>More than one transport can be registered.</li>
+<li>Reusable components with their own state machines, each testable alone.</li>
+<li>The rbus decisions (matching, routing, forwarding, discovery) live apart and are tested one by one.</li>
+</ul>
+<p>The owner accepted: the plumbing is shared between router and client, the client lives in this
+workspace, and the router app is a library inside the router's package.</p>
+<h2 id="2-crates">2. Crates</h2>
+<pre><code class="language-text">                 router                                client
+main        rtrouted-rs (bin)                        the user's program
+app         rbus-broker (lib): router app            rbus-client
+logic       rbus-broker-core          no I/O         rbus-model                 no I/O
+driver      rbus-transport::server                   rbus-link
+plumbing    rbus-transport: stream kinds, frame reading and writing, queue limits
+interface   rbus-transport-api        no I/O
+codec       rbus-wire                 no I/O
+</code></pre>
+<table>
+<thead>
+<tr>
+<th>Crate</th>
+<th>Depends on</th>
+<th>Holds</th>
+<th>I/O</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>rbus-wire</code></td>
+<td>(codec deps)</td>
+<td>unchanged</td>
+<td>no</td>
+</tr>
+<tr>
+<td><code>rbus-transport-api</code> (new)</td>
+<td><code>bytes</code>, <code>rbus-wire</code></td>
+<td><code>Handler</code>, <code>Event</code>, <code>Action</code>, <code>ClientId</code>, <code>Timestamp</code>, <code>Peer</code>, <code>CloseReason</code></td>
+<td>no</td>
+</tr>
+<tr>
+<td><code>rbus-broker-core</code></td>
+<td><code>rbus-transport-api</code>, <code>rbus-wire</code>, <code>bytes</code></td>
+<td>the router's decisions and state; <code>Effect</code>, <code>Level</code>, <code>BrokerConfig</code></td>
+<td>no</td>
+</tr>
+<tr>
+<td><code>rbus-transport</code> (was <code>rbus-broker-net</code>)</td>
+<td><code>rbus-transport-api</code>, <code>rbus-wire</code>, <code>tokio</code></td>
+<td>stream kinds, frame reader and writer, queue limit, the server</td>
+<td>yes</td>
+</tr>
+<tr>
+<td><code>rbus-broker</code> (bin <code>rtrouted-rs</code>)</td>
+<td>the above, <code>rustix</code>, <code>serde_json</code></td>
+<td>lib: the router app (process shell of 04 section 5); <code>main.rs</code>: call it</td>
+<td>yes</td>
+</tr>
+<tr>
+<td><code>rbus-model</code> (new)</td>
+<td><code>rbus-wire</code>, <code>bytes</code></td>
+<td>the client's element tree, tables, dispatch, subscriptions</td>
+<td>no</td>
+</tr>
+<tr>
+<td><code>rbus-link</code> (new)</td>
+<td><code>rbus-transport</code>, <code>rbus-wire</code>, <code>bytes</code>, <code>tokio</code></td>
+<td>one connection: reconnect, replay, request matching, registrations</td>
+<td>yes</td>
+</tr>
+<tr>
+<td><code>rbus-client</code> (new)</td>
+<td><code>rbus-link</code>, <code>rbus-model</code>, <code>bytes</code>, <code>tokio</code></td>
+<td>the public client API</td>
+<td>yes</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li>The trait has its own crate because <code>rbus-broker-core</code> implements it and must not depend on <code>tokio</code>.
+  A cargo feature that removes <code>tokio</code> from <code>rbus-transport</code> is not used: features unify across a
+  workspace.</li>
+<li><code>rbus-broker-core::api</code> stays and re-exports the interface, so the core is still reached through
+  <code>rbus-broker-core::api</code>.</li>
+<li><code>rbus-transport</code> names nothing from <code>rbus-broker-core</code>.</li>
+<li><strong>Peer identity stays in the core.</strong> <code>Peer</code> moves to the interface crate, so 04's
+  <code>impl Peer { fn identity }</code> cannot be written there or in the core. The core has a function
+  <code>identity(&amp;Peer) -&gt; Option&lt;PeerId&gt;</code> and keeps <code>PeerId</code>. The transport only collects credentials.</li>
+<li>No stream trait is added: <code>futures</code> is not a dependency. <code>Subscription</code> (05 section 5.1) has
+  <code>async fn next(&amp;mut self) -&gt; Option&lt;Result&lt;Sample, EventError&gt;&gt;</code>.</li>
+<li>Client crate names are working names; <code>rbus</code> itself is taken by the published crate.</li>
+</ul>
+<h2 id="3-the-handler-interface">3. The handler interface</h2>
+<pre><code class="language-rust">pub trait Handler: Send + 'static {
+    /// The handler's own effects. The transport never looks inside them.
+    type Effect: Send + 'static;
+    /// Called from one task only, in arrival order. Never blocks or awaits.
+    fn handle(&amp;mut self, event: Event) -&gt; Vec&lt;Action&lt;Self::Effect&gt;&gt;;
+}
+
+pub enum Action&lt;E&gt; {
+    Send { client: ClientId, frame: RawFrame },
+    Disconnect { client: ClientId },
+    Listen { uri: String },
+    Stop,
+    Effect(E),
+}
+</code></pre>
+<p><code>Event</code> and <code>EventKind</code> are as in PLAN section 3.3. In the core:
+<code>pub use rbus_transport_api::Handler as Core;</code> and <code>pub type Action = rbus_transport_api::Action&lt;Effect&gt;;</code>.</p>
+<p><strong>Effects.</strong> The server cannot split effects into channels without knowing them, so it hands each one,
+in action order, to a sink the app supplies:</p>
+<pre><code class="language-rust">pub trait Sink&lt;E&gt;: Send + 'static {
+    /// Called from the core task. Must not block or wait.
+    fn effect(&amp;mut self, effect: E);
+    /// What the transport itself has to say: bound, bind failed, client refused.
+    fn notice(&amp;mut self, notice: Notice);
+}
+</code></pre>
+<p>The router app's sink does what 04 section 4.1 gave the transport: latest-value channels for the log
+level and the alias snapshot, and one bounded channel for log, traffic and routing-dump records that
+drops and counts when full (D9).</p>
+<h2 id="4-stream-kinds-and-several-transports">4. Stream kinds and several transports</h2>
+<p>A <strong>stream kind</strong> is registered by its URI scheme. Listeners are created from URIs, so a URI given on
+the command line and one arriving at run time (<code>Action::Listen</code>, diag <code>addNewListener</code>) go the same
+way.</p>
+<pre><code class="language-rust">pub type BoxFuture&lt;'a, T&gt; = Pin&lt;Box&lt;dyn Future&lt;Output = T&gt; + Send + 'a&gt;&gt;;
+pub trait Stream: AsyncRead + AsyncWrite + Unpin + Send {}
+impl&lt;T: AsyncRead + AsyncWrite + Unpin + Send&gt; Stream for T {}
+
+pub trait StreamKind: Send + Sync + 'static {
+    fn scheme(&amp;self) -&gt; &amp;'static str;                 // &quot;unix&quot;, &quot;tcp&quot;, &quot;mem&quot;
+    fn bind&lt;'a&gt;(&amp;'a self, address: &amp;'a str)
+        -&gt; BoxFuture&lt;'a, Result&lt;Box&lt;dyn Acceptor&gt;, BindError&gt;&gt;;
+    fn connect&lt;'a&gt;(&amp;'a self, address: &amp;'a str)
+        -&gt; BoxFuture&lt;'a, io::Result&lt;Box&lt;dyn Stream&gt;&gt;&gt;;
+}
+pub trait Acceptor: Send + 'static {
+    fn accept(&amp;mut self) -&gt; BoxFuture&lt;'_, io::Result&lt;(Box&lt;dyn Stream&gt;, Peer)&gt;&gt;;
+}
+</code></pre>
+<ul>
+<li>No new dependency is needed.</li>
+<li>A kind owns what is specific to it: the unix kind removes a dead socket file (D11), sets mode 0666
+  and unlinks on drop; the TCP kind sets no-delay; each reports peer identity.</li>
+<li><strong>The bind-retry policy is not part of a kind.</strong> The server applies it (part 3 section 10).</li>
+<li>Registering a scheme twice is an error at start. A <code>Listen</code> with an unknown scheme is a failed bind:
+  reported as a notice, and the core is unaffected.</li>
+<li><strong><code>mem</code></strong> is an in-process kind for tests. Its peer is a new <code>Peer::Local</code>, which has no identity, so
+  no alias recovery.</li>
+</ul>
+<pre><code class="language-rust">// rbus-broker (lib)
+RouterApp::new(config)
+    .register(UnixKind)
+    .register(TcpKind)
+    .run()      // pid lock, config, snapshot, sinks, signals, server
+</code></pre>
+<p><code>main.rs</code> parses nothing itself: it calls the router app and turns the result into an exit code.</p>
+<h2 id="5-the-server">5. The server</h2>
+<p>The server is in <code>rbus-transport</code>, generic over <code>Handler</code>. <strong>It alone</strong> holds the accept loops, the one
+core task, the client table, admission, queue limits, stop and <code>Listen</code>.</p>
+<ul>
+<li>Every listener of every kind feeds <strong>one</strong> channel into <strong>one</strong> task, which alone calls <code>handle</code>.
+  There is no per-transport or per-connection callback.</li>
+<li><code>ClientId</code>s come from one counter in that task.</li>
+<li>The task stamps <code>Event.now</code> from one clock (<code>Builder::clock</code>) as it takes each event.</li>
+<li>A full inbound channel makes <strong>every</strong> reader wait its turn. It never blocks a writer.</li>
+<li><strong>One <code>Connected</code>, one <code>Closed</code></strong> for every <em>admitted</em> connection, whatever its kind. A stream
+  refused at the client limit, or unregistered at stop, is never admitted.</li>
+<li>Stop is 04 section 4.4. An admitted client <strong>already closing keeps its first reason</strong> and gets that
+  <code>Closed</code>, once; only the others get <code>Closed(Stopping)</code>; one already closed gets nothing. The reason
+  decides advisories and alias retention (part 2, A9). The effects of these calls are applied. A test
+  uses two stream kinds, a batch with <code>Disconnect</code> then <code>Stop</code>, and a writer failing at the same time.</li>
+</ul>
+<h2 id="6-components-with-their-own-state">6. Components with their own state</h2>
+<p>Each is a plain type: <code>on(input, now)</code> returns outputs. No framework, no macro, no timer service.</p>
+<table>
+<thead>
+<tr>
+<th>Component</th>
+<th>Crate</th>
+<th>States or rule</th>
+<th>Tested alone by</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Connection lifecycle</td>
+<td>transport</td>
+<td>admitted, closing (first cause wins, stop included), closed</td>
+<td>every order of causes gives one <code>Closed</code> with the first reason</td>
+</tr>
+<tr>
+<td>Queue limit</td>
+<td>transport</td>
+<td>frames and bytes; one frame always fits an empty queue; answers admit or full</td>
+<td>counter model; the caller decides what full means</td>
+</tr>
+<tr>
+<td>Bind retry</td>
+<td>transport</td>
+<td>waiting, binding, bound, gave up, cancelled</td>
+<td>scripted results and times</td>
+</tr>
+<tr>
+<td>Replay plan</td>
+<td>link</td>
+<td>the registration order after a reconnect</td>
+<td>route table in, ordered steps out</td>
+</tr>
+<tr>
+<td>Pending requests</td>
+<td>link</td>
+<td>sequence, deadline; re-sent only if the send failed</td>
+<td>interleavings, timeouts, wrap-around</td>
+</tr>
+<tr>
+<td>Registrations</td>
+<td>link</td>
+<td>per key: adding, held, removing; undo only what a call added</td>
+<td>the <code>{i}</code> and <code>[alias]</code> equivalence table</td>
+</tr>
+<tr>
+<td>Subscription</td>
+<td>model</td>
+<td>pending, active, dirty, removed</td>
+<td>scripted events</td>
+</tr>
+<tr>
+<td>Dead-subscriber probe</td>
+<td>model</td>
+<td>suspect, two probes 60 s apart, remove or clear</td>
+<td>fake clock</td>
+</tr>
+</tbody>
+</table>
+<p>Not separate components: the stop sequence, the snapshot writer, admission, alias expiry (part of the
+alias store), the interval counter and the value-change poll (rules inside subscriptions).</p>
+<p>The broker closes a client whose queue is full; the client library waits or drops as C does. So the
+two share the <em>limit</em>, not the reaction.</p>
+<h2 id="7-testing-the-decisions">7. Testing the decisions</h2>
+<p>In <code>rbus-broker-core</code>, as files, not crates:</p>
+<table>
+<thead>
+<tr>
+<th>Decision</th>
+<th>Form</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Matching</td>
+<td>the routing tree and its model test (exist)</td>
+</tr>
+<tr>
+<td>Registration</td>
+<td><code>decide(request, state view) -&gt; Decision</code>, then a separate apply</td>
+</tr>
+<tr>
+<td>Forwarded frame</td>
+<td>pure function of destination route id, header and payload</td>
+</tr>
+<tr>
+<td>Undeliverable bounce</td>
+<td>pure function of header; the handler still gets the original payload</td>
+</tr>
+<tr>
+<td>Internal handler selection</td>
+<td>topic to handler</td>
+</tr>
+<tr>
+<td>Discovery</td>
+<td>state view and query to reply bytes</td>
+</tr>
+<tr>
+<td>Reserved names</td>
+<td>a predicate</td>
+</tr>
+</tbody>
+</table>
+<p><strong>The forwarding walk is not split into plan and execute.</strong> C walks a live route list while handlers
+change it, and the broker copies that (<code>crates/broker-core/src/dispatch.rs</code>, <code>walk</code>; D3, D16). It is
+tested as a whole.</p>
+<p>In the client, <code>rbus-model</code> is the logic crate and takes inputs and time (05 section 4).</p>
+<p>Test levels:</p>
+<ol>
+<li>components and decisions alone;</li>
+<li>the server with stub handlers over <strong>real</strong> unix and TCP sockets (required, unchanged);</li>
+<li>the router over <code>mem</code> (additional, does not replace 2);</li>
+<li>replay of recorded traffic through <code>Handler</code>, byte for byte (unchanged);</li>
+<li>interop with C in a container.</li>
+</ol>
+<p>Coverage gate: 90 % lines on <code>rbus-broker-core</code>, <code>rbus-transport-api</code>, <code>rbus-transport</code>, <code>rbus-model</code>,
+<code>rbus-link</code> and <code>rbus-client</code>, each from the change that gives it code.</p>
+<h2 id="8-order-of-work">8. Order of work</h2>
+<p>Every step keeps the workspace tests green.</p>
+<ol>
+<li><strong>Interface crate.</strong> Move the types from <code>broker-core/src/api.rs</code>, re-export them, make <code>Action</code> and
+   <code>Core</code> carry the effect type. Edits to tests are <code>type Effect</code> in both implementations,
+   <code>dyn Core&lt;Effect = Effect&gt;</code> in both object tests and the match on <code>Action</code>; no assertion or fixture
+   changes. Reword "Transport-assigned" (the server assigns ids).</li>
+<li><strong>Transport</strong> (PLAN milestone M3a). Rename <code>broker-net</code> to <code>rbus-transport</code>, with the <code>CLAUDE.md</code>
+   names and rules in the same change. Components first, then kinds, then the server.</li>
+<li><strong>Router app</strong> (M3b): the lib target and a thin <code>main.rs</code>.</li>
+<li><strong>Decision functions</strong> in the core, at any point after step 1, with replay as the check.</li>
+<li><strong>Client</strong>, in the order of 05 section 10.</li>
+</ol>
+<h2 id="9-not-doing">9. Not doing</h2>
+<ul>
+<li>Plugins loaded at run time, or a generic endpoint covering both accept and connect drivers.</li>
+<li>A crate per decision, or a crate per stream kind.</li>
+<li>Sharing <code>rbus-model</code> and <code>rbus-broker-core</code>: they make different decisions.</li>
+<li>A shared reconnect or replay: only the client has them.</li>
+</ul>
+</main>
+</div>
+</body>
+</html>
