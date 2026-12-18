@@ -137,6 +137,10 @@ as it does against the C broker.</p>
 <hr>
 <h2 id="3-architecture">3. Architecture</h2>
 <h3 id="31-crates">3.1 Crates</h3>
+<p><strong>Revised:</strong> <code>docs/design/06-architecture.md</code> adds <code>rbus-transport-api</code>,
+renames <code>rbus-broker-net</code> to <code>rbus-transport</code>, makes the binary package a library (the router
+app) plus a thin <code>main</code>, and adds the client crates. Where this section differs, it wins. The
+layout below is the one in the tree until that work is done.</p>
 <pre><code>rbus-broker-rs/
 ├── crates/
 │   ├── broker-core/     (package rbus-broker-core) sans-I/O: routing tree, state, handlers,
@@ -276,7 +280,8 @@ limits are the routing tree's (<code>limits</code>, 5.3) and <code>validate_stri
   when the broker stops.) The transport stops accepting,
   cancels pending binds, closes streams accepted but not yet registered (they never
   get <code>Connected</code>), delivers <code>Closed { reason: Stopping }</code> for every remaining
-  client and discards whatever those calls return, then <code>run()</code> returns. The core
+  client, applies the effects those calls return and discards their socket actions, then
+  <code>run()</code> returns. The core
   sends no disconnect advisories for <code>Stopping</code>; C sends none when it exits either
   (<code>rtrouted.c:2171</code>).</li>
 <li>The undeliverable bounce and the advisories are ordinary <code>Send</code> actions. The
@@ -340,6 +345,8 @@ limits are the routing tree's (<code>limits</code>, 5.3) and <code>validate_stri
 </tbody>
 </table>
 <h3 id="35-broker-net-modules">3.5 <code>broker-net</code> modules and API</h3>
+<p><strong>Revised</strong> by <code>docs/design/06-architecture.md</code> sections 3 to 5: listeners come from
+registered stream kinds, and effects go to a sink the app supplies.</p>
 <pre><code>let (server, effects) = Server::builder()
     .queue_depth(256)                 // frames per client before it is disconnected
     .max_payload(8 &lt;&lt; 20)              // D3

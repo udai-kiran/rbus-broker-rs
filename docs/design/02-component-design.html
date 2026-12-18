@@ -184,8 +184,8 @@ document departs from C, the departure is called out so part 3 can record it.</p
                           |  signals . log sink . files   |
                           +-------------------------------+
 </code></pre>
-<p>The three crates are the ones the plan already has. This design adds responsibilities to each, not
-new crates.</p>
+<p>This design adds responsibilities to the plan's three parts. The crates that hold them are set by
+<code>06-architecture.md</code>, which adds an interface crate and the client crates.</p>
 <h2 id="2-components">2. Components</h2>
 <h3 id="21-transport">2.1 Transport</h3>
 <p><strong>Responsibility.</strong> Own every socket and every task. Turn bytes into frames and frames into bytes. Give

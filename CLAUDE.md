@@ -38,8 +38,9 @@ The design and port plan is `docs/PLAN.html`; read it before changing behaviour.
   task, and never make it wait for queue space. Each client has its own bounded
   write queue; the transport enqueues without waiting, and a client whose queue
   is full is disconnected.
-- **One `Connected`, one `Closed`.** Every connection produces exactly one of
-  each, in that order, however it ends. The core cleans up routes and sends the
+- **One `Connected`, one `Closed`.** Every admitted connection produces exactly
+  one of each, in that order, however it ends. A stream refused at the client
+  limit, or still unregistered at stop, is never admitted. The core cleans up routes and sends the
   disconnect advisory only on `Closed`.
 - **Reuse rbus-wire** (`crates/rbus-wire`, taken from rbus-rs; see `NOTICE`) for
   framing and control messages; don't re-derive the codec. Broker-only encodings
@@ -101,6 +102,9 @@ human, not by workers.
   green before merging.
 
 ## Layout
+
+The crate layout is being changed as `docs/design/06-architecture.md` says; this
+list shows what is in the tree now.
 
 - `crates/rbus-wire`: wire codecs (framing, msgpack payloads, control
   messages) and recorded traffic fixtures. No I/O.

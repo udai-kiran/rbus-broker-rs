@@ -17,6 +17,9 @@ file; edit only this file.
 
 ## 1. Crates and modules
 
+**Revised by `06-architecture.md`:** the crate layout, the transport's public interface (section 4.1)
+and where effects are split. The modules and behaviour below still apply.
+
 The three crates of PLAN section 3.1 stay. "M2" marks code that exists.
 
 | Crate | Module | Holds | State |
@@ -384,8 +387,8 @@ writer task (per client)  --WriteFailed-------------+        |                  
 ServerHandle              --Listen | Stop-----------+        +--> Effects channels
 ```
 
-One bounded inbound channel feeds the core task. Readers may wait on it (that pushes back on the
-sending client only). The core task never waits: writer queues use `try_send`, effect channels drop
+One bounded inbound channel feeds the core task. When it is full, every reader waits its turn, so a
+core that falls behind slows all clients. The core task never waits: writer queues use `try_send`, effect channels drop
 or overwrite.
 
 Per client the core task keeps:
