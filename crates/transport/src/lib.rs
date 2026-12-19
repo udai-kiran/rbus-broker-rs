@@ -26,3 +26,6 @@ pub use unix::UnixKind;
 
 mod tcp;
 pub use tcp::TcpKind;
+
+mod mem;
+pub use mem::MemKind;

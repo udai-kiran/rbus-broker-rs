@@ -814,6 +814,12 @@ owned by euid, <code>nlink == 1</code>. Otherwise refuse.</p>
 <td>Behaviour must not depend on earlier traffic. The core never sees a receive buffer: the transport hands it one payload per frame.</td>
 </tr>
 <tr>
+<td>D21</td>
+<td>Keeps running with no listener bound (a failed bind is ignored).</td>
+<td>If every listener request fails, or none is bound within 180 s, it logs the cause and exits 2.</td>
+<td>A broker nobody can reach should fail so that the supervisor sees it (design <code>docs/design/03-contract.md</code> section 11.1, goal G7).</td>
+</tr>
+<tr>
 <td>D22</td>
 <td>The client limit is the descriptor range: a descriptor at or above <code>FD_SETSIZE</code> is closed at accept (<code>rtrouted.c:1869-1872</code>).</td>
 <td>A configurable client limit, default 1024, with the same accept-and-close. A refused stream gets neither <code>Connected</code> nor <code>Closed</code>. Connections still flushing after their close are bounded at twice the limit.</td>
@@ -836,6 +842,12 @@ owned by euid, <code>nlink == 1</code>. Otherwise refuse.</p>
 <td>A failed <code>accept</code> is logged and the loop carries on at once (<code>rtrouted.c:1862-1867</code>).</td>
 <td>The listener waits 100 ms before the next <code>accept</code>.</td>
 <td>An error such as <code>EMFILE</code> must not spin a task.</td>
+</tr>
+<tr>
+<td>D26</td>
+<td>C binds the socket bytes given on the command line.</td>
+<td>rtrouted-rs refuses to start (exit 1) with a message if a socket value is not UTF-8.</td>
+<td>Listener URIs are text; lossy conversion could bind a different path.</td>
 </tr>
 </tbody>
 </table>

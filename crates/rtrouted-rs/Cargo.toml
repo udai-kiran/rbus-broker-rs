@@ -12,5 +12,16 @@ description = "The rtrouted-rs binary: a Rust port of the rbus broker rtrouted."
 name = "rtrouted-rs"
 path = "src/main.rs"
 
+[dependencies]
+rbus-broker-core = { path = "../broker-core" }
+rbus-transport = { path = "../transport" }
+rustix = { workspace = true, features = ["std", "fs", "process"] }
+tokio = { workspace = true, features = ["macros", "rt", "signal", "sync", "time"] }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["io-util", "net", "test-util", "macros", "rt", "time"] }
+rbus-wire = { workspace = true }
+rbus = "=0.0.2"
+
 [lints]
 workspace = true
