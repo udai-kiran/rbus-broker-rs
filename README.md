@@ -4,13 +4,19 @@ A Rust reimplementation of `rtrouted`, the message broker of
 [RDK's rbus](https://github.com/rdkcentral/rbus), intended as a drop-in
 replacement that existing C and Rust rbus clients use unchanged.
 
-**Status:** in development. The routing tree and the broker core are
-implemented: registration, forwarding and the undeliverable bounce reproduce
-recorded `rtrouted` traffic byte for byte, and advisories are tested against
-C's rules and its cJSON output. There is no network transport yet, so the broker
-does not run. The design and port plan is in
+**Status:** in development. `rtrouted-rs` now runs and listens on Unix (default
+`unix:///tmp/rtrouted`) and TCP sockets. Registration, forwarding and the
+undeliverable bounce reproduce recorded `rtrouted` traffic byte for byte, and
+advisories are tested against C's rules and its cJSON output. An rbus-rs
+(`rbus` 0.0.2) provider and consumer can get, set, call a method and subscribe
+to value changes through it. Not done yet: discovery queries, the config file,
+diagnostics, the traffic monitor, alias persistence and restore, reserved names,
+and interop testing against the C library. It is not ready to replace
+`rtrouted`. The design and port plan is in
 [`docs/PLAN.html`](docs/PLAN.html). Download it or open it locally; GitHub
 shows HTML files as source.
+
+**Running:** `cargo run -p rbus-broker -- --help` lists the options.
 
 rbus-broker-rs is an independent reimplementation. The C sources of
 rdkcentral/rbus serve as the protocol reference; no rbus code is copied.
@@ -49,3 +55,10 @@ Differences in the transport (`rbus-transport`):
 
 Request bodies are read the way cJSON 1.7.19 reads them, including bodies that
 are not UTF-8, so the former D13 no longer applies.
+
+Differences in the program (`rtrouted-rs`):
+
+- **D21.** If every listener request fails, or none is bound within 180 s, the
+  broker logs the cause and exits 2. C keeps running with no listener bound.
+- **D26.** A socket value that is not UTF-8 is refused with a message and exit 1;
+  C binds the bytes given. Listener URIs are text.

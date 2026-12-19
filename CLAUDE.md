@@ -114,9 +114,11 @@ list shows what is in the tree now.
   handler table, and `api`, which re-exports the interface (`Handler` as `Core`)
   and defines `Effect`. Sans-I/O.
 - `crates/transport` (package `rbus-transport`): tokio transport. Listeners,
-  reader/writer tasks, the core task, queue policy, effect sink.
-- `crates/rtrouted-rs` (package `rbus-broker`): the binary `rtrouted-rs`. CLI,
-  config, pid lock, logging, traffic-monitor file, wiring.
+  reader/writer tasks, the core task, queue policy, effect sink; Unix, TCP and
+  in-process `mem` stream kinds.
+- `crates/rtrouted-rs` (package `rbus-broker`): a library (`RouterApp`, `serve`,
+  logger) plus the thin `rtrouted-rs` binary. CLI, pid lock, marker directory,
+  logging and wiring; config file and traffic-monitor file come later.
 - `docs/PLAN.html`: design, port specification, divergences, milestones.
 - `.claude/`, `.opencode/`: worker harness. Only `agents/` and `bin/` are
   tracked.

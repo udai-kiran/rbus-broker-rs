@@ -608,6 +608,7 @@ fn ident_for(client: ClientId, peer: &Peer) -> String {
     match peer {
         Peer::Tcp { addr } => format!("{addr}/{}", client.0),
         Peer::Unix { .. } => format!("unix://:0/{}", client.0),
+        Peer::Local => format!("mem://:0/{}", client.0),
     }
 }
 
@@ -616,6 +617,7 @@ fn peer_ident(peer: &Peer) -> String {
     match peer {
         Peer::Tcp { addr } => addr.to_string(),
         Peer::Unix { .. } => "unix://".to_owned(),
+        Peer::Local => "mem://".to_owned(),
     }
 }
 
@@ -735,6 +737,13 @@ mod tests {
         Peer::Tcp {
             addr: format!("127.0.0.1:{port}").parse().unwrap(),
         }
+    }
+
+    #[test]
+    fn local_peer_idents() {
+        let peer = Peer::Local;
+        assert_eq!(ident_for(ClientId(7), &peer), "mem://:0/7");
+        assert_eq!(peer_ident(&peer), "mem://");
     }
 
     // ---- scripted stream kind --------------------------------------------

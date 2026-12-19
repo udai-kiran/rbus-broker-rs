@@ -83,7 +83,7 @@ fn fixtures() -> PathBuf {
             .as_array()
             .ok_or("missing packages")?
             .iter()
-            .find(|p| p["name"] == "rbus-wire")
+            .find(|p| p["name"] == "rbus-wire" && p["source"].is_null())
             .ok_or("missing rbus-wire package")?;
         let manifest = package["manifest_path"]
             .as_str()

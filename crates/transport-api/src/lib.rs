@@ -77,6 +77,8 @@ pub enum Peer {
         /// Peer socket address.
         addr: SocketAddr,
     },
+    /// An in-process peer (the `mem` stream kind); it has no identity.
+    Local,
 }
 
 /// Unix peer credentials.
