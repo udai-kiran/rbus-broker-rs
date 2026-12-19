@@ -35,5 +35,17 @@ Frames the broker originates itself (replies and advisories) always use the 32-b
 header; timed clients still decode them because timestamp presence is derived from
 `header_length`.
 
+Differences in the transport (`rbus-transport`):
+
+- **D2, D3, D12, D14.** A bad header, an oversized payload or a header length that
+  does not match its topics disconnects the client. C resynchronizes or grows its buffer.
+- **D4, D24.** Each client has a bounded write queue; a full one disconnects it.
+  Queued frames are flushed for up to 1 s at close and lost after that.
+- **D5, D22.** Listen backlog 128. The client limit is configurable (default 1024).
+- **D8, D10, D11.** A failed write disconnects the destination; binds do not stall
+  the broker; a dead socket file is removed.
+- **D23.** A clean stop drops frames not yet dispatched and removes socket files.
+- **D25.** After a failed `accept` the listener waits 100 ms.
+
 Request bodies are read the way cJSON 1.7.19 reads them, including bodies that
 are not UTF-8, so the former D13 no longer applies.

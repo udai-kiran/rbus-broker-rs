@@ -44,7 +44,7 @@ Out of scope for the broker (they belong to the client library, to separate serv
 
 ```text
                           +-------------------------------+
-   unix / tcp sockets --> |  Transport (rbus-broker-net)  | <-- one reader and one writer
+   unix / tcp sockets --> |  Transport (rbus-transport)   | <-- one reader and one writer
                           |  listeners, per-client queues |     task per client
                           +---------------+---------------+
                                           | Core::handle(event) -> actions   (one task, in order)

@@ -200,7 +200,7 @@ and where effects are split. The modules and behaviour below still apply.</p>
 <td>new (PLAN M4)</td>
 </tr>
 <tr>
-<td><code>rbus-broker-net</code></td>
+<td><code>rbus-transport</code></td>
 <td><code>server</code></td>
 <td>builder, core task, action execution, stop</td>
 <td>new (PLAN M3a)</td>
@@ -237,7 +237,7 @@ and where effects are split. The modules and behaviour below still apply.</p>
 </tr>
 </tbody>
 </table>
-<p>Dependencies: <code>broker-core</code> takes <code>bytes</code> and <code>rbus-wire</code> only. <code>broker-net</code> adds <code>tokio</code>. The binary
+<p>Dependencies: <code>broker-core</code> takes <code>bytes</code> and <code>rbus-wire</code> only. <code>transport</code> adds <code>tokio</code>. The binary
 adds <code>serde</code>/<code>serde_json</code> (config and snapshot) and <code>rustix</code> (euid, file lock, no-follow open). No
 other new dependency is needed.</p>
 <h2 id="2-core-interface-changes">2. Core interface changes</h2>

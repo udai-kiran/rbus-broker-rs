@@ -45,7 +45,7 @@ C and Rust rbus clients can use unchanged.</p>
 <p>Status: <strong>revision 2</strong>. M0 (workspace), M1 (routing tree) and M2 (broker core:
 SUBSCRIBE, forwarding, the undeliverable bounce, advisories, replay conformance) are
 implemented; there is no transport yet, so the broker does not run.</p>
-<p><strong>Revision 2:</strong> the tokio plumbing is a separate crate, <code>rbus-broker-net</code>, generic over a
+<p><strong>Revision 2:</strong> the tokio plumbing is a separate crate, <code>rbus-transport</code>, generic over a
 <code>Core</code> trait that the broker logic implements (new G7, sections 3.1–3.5, 7.5, M3a/M3b).
 The transport calls the core synchronously from one task, and the core returns
 actions instead of doing I/O. There are no per-socket callbacks and no locks.</p>
@@ -114,7 +114,7 @@ as it does against the C broker.</p>
 </tr>
 <tr>
 <td>G4</td>
-<td><strong>Functional core, imperative shell.</strong> Handlers are pure: <code>(state, event) → actions</code>. Only <code>rbus-broker-net</code> and the binary do I/O.</td>
+<td><strong>Functional core, imperative shell.</strong> Handlers are pure: <code>(state, event) → actions</code>. Only <code>rbus-transport</code> and the binary do I/O.</td>
 <td>Handlers call <code>sendmsg</code> directly, so none can be tested without sockets.</td>
 </tr>
 <tr>
@@ -145,7 +145,7 @@ layout below is the one in the tree until that work is done.</p>
 ├── crates/
 │   ├── broker-core/     (package rbus-broker-core) sans-I/O: routing tree, state, handlers,
 │   │                    and the Core trait with its Event / Action types. No tokio.
-│   ├── broker-net/      (package rbus-broker-net) tokio transport: listeners, reader/writer
+│   ├── transport/       (package rbus-transport) tokio transport: listeners, reader/writer
 │   │                    tasks, the core task, queue policy. Generic over Core; no routing.
 │   └── rtrouted-rs/     (package rbus-broker) the binary `rtrouted-rs`: CLI, config, pid lock,
 │                        logging, traffic-monitor file, wiring of net + core.
@@ -155,15 +155,15 @@ layout below is the one in the tree until that work is done.</p>
 <thead><tr><th>Crate</th><th>Depends on</th><th>Tested with</th></tr></thead>
 <tbody>
 <tr><td><code>rbus-broker-core</code></td><td>rbus-wire, bytes (serde_json only as a dev-dependency, for reading fixtures; at runtime it is reached only through rbus-wire's <code>control::encode</code>)</td><td>plain unit, property and replay tests; no runtime, no sockets</td></tr>
-<tr><td><code>rbus-broker-net</code></td><td>rbus-broker-core (the trait and types only), rbus-wire, tokio</td><td>stub cores over real unix and TCP sockets</td></tr>
+<tr><td><code>rbus-transport</code></td><td>rbus-broker-core (the trait and types only), rbus-wire, tokio</td><td>stub cores over real unix and TCP sockets</td></tr>
 <tr><td><code>rbus-broker</code></td><td>both, plus tokio (runtime, macros, signal) and rustix (euid)</td><td>end-to-end tests with rbus-rs and C clients</td></tr>
 </tbody>
 </table>
 <p>The <code>Core</code> trait lives in the tokio-free core crate so that the real broker and
-the test stubs can both implement it. <code>rbus-broker-net</code> never names anything else
+the test stubs can both implement it. <code>rbus-transport</code> never names anything else
 from the core crate.</p>
 <h3 id="32-data-flow">3.2 Data flow</h3>
-<pre><code>             ┌──────────────── rbus-broker-net (transport) ─────────┐
+<pre><code>             ┌──────────────── rbus-transport (transport) ──────────┐
 socket ──►  reader task ── FrameDecoder (rbus-wire) ──┐               │
              │                                        ▼               │
              │                    core task: core.handle(Event)       │
@@ -209,7 +209,7 @@ socket ◄──  writer task ◄── bounded queue ◄───────�
   header is re-encoded, with <code>control_data</code> rewritten.</li>
 </ul>
 <h3 id="33-the-core-interface">3.3 The core interface</h3>
-<p>This is the whole contract between <code>rbus-broker-net</code> and the broker. It is defined
+<p>This is the whole contract between <code>rbus-transport</code> and the broker. It is defined
 in <code>rbus-broker-core::api</code>.</p>
 <pre><code>pub trait Core: Send + 'static {
     /// Called from one task only, in arrival order. Never blocks or awaits.
@@ -247,7 +247,7 @@ pub enum Effect {
 pub struct BrokerConfig { pub euid: u32, pub traffic_monitor: bool, pub log_level: Level }
 </code></pre>
 <p>The core has no payload limit of its own: <code>Limits::max_payload</code> (D3) is the
-transport's, set by the binary on the <code>rbus-broker-net</code> builder (3.5). The core's only
+transport's, set by the binary on the <code>rbus-transport</code> builder (3.5). The core's only
 limits are the routing tree's (<code>limits</code>, 5.3) and <code>validate_string</code>'s (5.2).</p>
 <ul>
 <li><strong>Logging.</strong> The core owns its log level (from <code>BrokerConfig</code>, changed by the
@@ -344,7 +344,7 @@ limits are the routing tree's (<code>limits</code>, 5.3) and <code>validate_stri
 </tr>
 </tbody>
 </table>
-<h3 id="35-broker-net-modules">3.5 <code>broker-net</code> modules and API</h3>
+<h3 id="35-broker-net-modules">3.5 <code>transport</code> modules and API</h3>
 <p><strong>Revised</strong> by <code>docs/design/06-architecture.md</code> sections 3 to 5: listeners come from
 registered stream kinds, and effects go to a sink the app supplies.</p>
 <pre><code>let (server, effects) = Server::builder()
@@ -734,13 +734,13 @@ owned by euid, <code>nlink == 1</code>. Otherwise refuse.</p>
 <tr>
 <td>D4</td>
 <td>Blocking <code>sendmsg</code> on one thread.</td>
-<td>Bounded per-client queue in <code>rbus-broker-net</code>; a full queue disconnects that client and the core receives <code>Closed</code>.</td>
+<td>Bounded per-client queue in <code>rbus-transport</code>; a full queue disconnects that client and the core receives <code>Closed</code>.</td>
 <td>G5.</td>
 </tr>
 <tr>
 <td>D5</td>
 <td><code>fd ≥ FD_SETSIZE</code> is rejected; listen backlog is 4.</td>
-<td>No fd limit; backlog 128.</td>
+<td>No descriptor-range limit (the client limit is D22); backlog 128.</td>
 <td>No <code>select</code>. rbus-rs already retries <code>EAGAIN</code>, and C blocks in <code>connect</code>.</td>
 </tr>
 <tr>
@@ -813,13 +813,37 @@ owned by euid, <code>nlink == 1</code>. Otherwise refuse.</p>
 <td>Only the frame's own payload is parsed (cut at its first NUL). A truncated body fails to parse and is answered with <code>RT_ERROR</code>.</td>
 <td>Behaviour must not depend on earlier traffic. The core never sees a receive buffer: the transport hands it one payload per frame.</td>
 </tr>
+<tr>
+<td>D22</td>
+<td>The client limit is the descriptor range: a descriptor at or above <code>FD_SETSIZE</code> is closed at accept (<code>rtrouted.c:1869-1872</code>).</td>
+<td>A configurable client limit, default 1024, with the same accept-and-close. A refused stream gets neither <code>Connected</code> nor <code>Closed</code>. Connections still flushing after their close are bounded at twice the limit.</td>
+<td>No <code>select</code>; the broker still needs a bound.</td>
+</tr>
+<tr>
+<td>D23</td>
+<td>No signal handling, and socket files are left behind at stop. The stop command ends the loop after the current pass, so frames already read are still dispatched.</td>
+<td>Signals and the stop command end in one cleanup path: frames not yet dispatched are dropped, writers get one shared drain deadline, and the socket files the server bound are removed.</td>
+<td>G5. Only frames in flight at stop are affected.</td>
+</tr>
+<tr>
+<td>D24</td>
+<td>Writes are synchronous during dispatch, so nothing is queued when a connection is closed (<code>rtrouted.c:576-582</code>).</td>
+<td>Frames already queued are flushed for up to 1 s on every close except a full queue or a write error; what is left after that is lost.</td>
+<td>Writes are queued (D4), and the flush needs a bound.</td>
+</tr>
+<tr>
+<td>D25</td>
+<td>A failed <code>accept</code> is logged and the loop carries on at once (<code>rtrouted.c:1862-1867</code>).</td>
+<td>The listener waits 100 ms before the next <code>accept</code>.</td>
+<td>An error such as <code>EMFILE</code> must not spin a task.</td>
+</tr>
 </tbody>
 </table>
 <p>Every divergence is documented in the README and covered by a test that asserts
 the Rust behaviour. D12 to D14 come from the wire audit
 (<code>tasks/wire-audit/frame-limits.md</code>, C at <code>4d7b2fd</code>). D15 was found while porting the
 routing tree (M1) and is tested in <code>rbus-broker-core</code>. D12 and D14 are framing rules,
-enforced and tested in <code>rbus-broker-net</code> (M3a) next to D2 and D3. D13 was withdrawn in
+enforced and tested in <code>rbus-transport</code> (M3a) next to D2 and D3. D13 was withdrawn in
 M2. D16 and D17 were found while porting dispatch (M2) and are tested in
 <code>rbus-broker-core</code>: <code>d16_whole_route_removal_of_successor_stops</code>,
 <code>d16_recycled_free_list_item_not_followed</code> and
@@ -834,7 +858,7 @@ M2. D16 and D17 were found while porting dispatch (M2) and are tested in
 <li><code>rbus-broker-core</code>: 5.2–5.9; the core's side of 5.1 (cleanup and the
   disconnect advisory on <code>Closed</code>); the core's side of 5.10 (the flag at startup,
   the diag toggles, one snapshot per forward);</li>
-<li><code>rbus-broker-net</code>: the transport side of 5.1 (accept, ident, <code>TCP_NODELAY</code>,
+<li><code>rbus-transport</code>: the transport side of 5.1 (accept, ident, <code>TCP_NODELAY</code>,
   D2/D3, D12, D14), listener binding and retries from 5.11, and effects-channel overflow and
   drop reporting (D9);</li>
 <li><code>rbus-broker</code>: the binary's side of 5.10 (line format and file safety), and
@@ -897,7 +921,7 @@ M2. D16 and D17 were found while porting dispatch (M2) and are tested in
    valid). In otherwise valid framing, a <code>topic</code> or <code>reply_topic</code> with a NUL or
    invalid UTF-8 does not disconnect: the forwarded bytes are exactly the prefix before
    the NUL, and a table instance token holding invalid UTF-8 still routes.</li>
-<li><strong>Transport tests with stub cores</strong> (<code>rbus-broker-net</code>, real sockets; unix in M3a,
+<li><strong>Transport tests with stub cores</strong> (<code>rbus-transport</code>, real sockets; unix in M3a,
    the same cases over TCP in M6): an echo core round-trips frames; frames from one
    connection reach the core in order; <code>Connected</code> precedes every frame and
    <code>Closed</code> follows every decoded frame; a queue-full close reaches the core before
@@ -920,7 +944,7 @@ M2. D16 and D17 were found while porting dispatch (M2) and are tested in
    <code>cjson</code> reader on more than 20,000 hand-written, random and mutated bodies, and the
    reply and advisory bytes on 8,000 cases. Both agreed with no mismatch.</li>
 <li><strong>Gates:</strong> <code>cargo fmt --check</code>, <code>clippy -D warnings</code>, tests, and 90 % line
-   coverage on <code>rbus-broker-core</code> and <code>rbus-broker-net</code> (cargo-llvm-cov). Each
+   coverage on <code>rbus-broker-core</code> and <code>rbus-transport</code> (cargo-llvm-cov). Each
    crate's gate is enforced in CI from the milestone that gives it code (M1 for
    core, M3a for net); M0 has no coverage gate.</li>
 </ol>
@@ -953,7 +977,7 @@ M2. D16 and D17 were found while porting dispatch (M2) and are tested in
 </tr>
 <tr>
 <td>M3a</td>
-<td><code>rbus-broker-net</code>, driving the <code>Core</code> interface from M2: unix listener, reader/writer tasks, core task, queue policy, effects channels.</td>
+<td><code>rbus-transport</code>, driving the <code>Core</code> interface from M2: unix listener, reader/writer tasks, core task, queue policy, effects channels.</td>
 <td>The unix cases of 7.5 pass with stub cores (including the framing rules D2, D3, D12, D14); no broker logic involved. The builder rejects <code>max_payload &gt; usize::MAX - 582</code>, tested through the builder: <code>rbus-wire</code> adds header and payload lengths unchecked, which can panic on 32-bit targets (C refuses an overflowing sum, <code>rtrouted.c:1747</code>).</td>
 </tr>
 <tr>
@@ -973,7 +997,7 @@ M2. D16 and D17 were found while porting dispatch (M2) and are tested in
 </tr>
 <tr>
 <td>M6</td>
-<td>TCP listeners (in <code>rbus-broker-net</code>) and the config file (in the binary).</td>
+<td>TCP listeners (in <code>rbus-transport</code>) and the config file (in the binary).</td>
 <td>Unit tests for config parsing; the TCP cases of 7.5; TCP interop with a C client.</td>
 </tr>
 <tr>
@@ -1018,7 +1042,7 @@ M2. D16 and D17 were found while porting dispatch (M2) and are tested in
    output rules. Differential runs (7.7) cover them.</li>
 <li><strong>Routing-tree ordering.</strong> Several replies list routes "in tree order". The arena
    must keep C's insertion order exactly, or discovery replies differ.</li>
-<li><strong>Crate and binary names.</strong> Proposed: crates <code>rbus-broker-core</code>, <code>rbus-broker-net</code>,
+<li><strong>Crate and binary names.</strong> Proposed: crates <code>rbus-broker-core</code>, <code>rbus-transport</code>,
    <code>rbus-broker</code>; binary <code>rtrouted-rs</code>. A binary named <code>rtrouted</code> is a packaging choice, left for later.</li>
 <li><strong>MSRV and edition:</strong> edition 2024, MSRV 1.85 (matching rbus-rs).</li>
 <li><strong>Review items deferred to their milestones.</strong> The final plan review raised

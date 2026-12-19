@@ -117,7 +117,7 @@ pub trait Acceptor: Send + 'static {
 }
 ```
 
-- No new dependency is needed.
+- The only new dependency beside `tokio` is `rustix`, for looking up interface names in TCP addresses.
 - A kind owns what is specific to it: the unix kind removes a dead socket file (D11), sets mode 0666
   and unlinks on drop; the TCP kind sets no-delay; each reports peer identity.
 - **The bind-retry policy is not part of a kind.** The server applies it (part 3 section 10).
