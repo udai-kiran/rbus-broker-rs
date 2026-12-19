@@ -25,7 +25,7 @@ The design and port plan is `docs/PLAN.html`; read it before changing behaviour.
 - **`rbus-broker-core` does no I/O.** No tokio, no sockets, no files, no clocks.
   Handlers are pure: `(state, event) -> actions`. The broker is reached only
   through the `Core` trait (`rbus-broker-core::api`, plan section 3.3).
-- **`rbus-broker-net` has no broker logic.** It owns sockets, tasks and queues,
+- **`rbus-transport` has no broker logic.** It owns sockets, tasks and queues,
   and is generic over `rbus_transport_api::Handler`. It names nothing from
   `rbus-broker-core`. Routing, replies and advisories never appear in it.
 - **One synchronous callback.** The transport calls `Handler::handle` from one task
@@ -68,8 +68,8 @@ The design and port plan is `docs/PLAN.html`; read it before changing behaviour.
   to a client that never reads, and so on) over real sockets, never with the
   real broker. See the plan, section 7.5.
 - Coverage gate: 90 % lines on `rbus-broker-core`, `rbus-transport-api` and
-  `rbus-broker-net`, each enforced in CI (`cargo llvm-cov -p <crate> --fail-under-lines 90`) from the
-  milestone that gives the crate code: M1 for core, M3a for net.
+  `rbus-transport`, each enforced in CI (`cargo llvm-cov -p <crate> --fail-under-lines 90`) from the
+  milestone that gives the crate code: M1 for core, M3a for the transport.
 - Never weaken or delete a test to make CI pass. If a test is wrong, say why.
 
 ## Commands
@@ -113,8 +113,8 @@ list shows what is in the tree now.
 - `crates/broker-core` (package `rbus-broker-core`): routing tree, state,
   handler table, and `api`, which re-exports the interface (`Handler` as `Core`)
   and defines `Effect`. Sans-I/O.
-- `crates/broker-net` (package `rbus-broker-net`): tokio transport. Listeners,
-  reader/writer tasks, the core task, queue policy, effects channel.
+- `crates/transport` (package `rbus-transport`): tokio transport. Listeners,
+  reader/writer tasks, the core task, queue policy, effect sink.
 - `crates/rtrouted-rs` (package `rbus-broker`): the binary `rtrouted-rs`. CLI,
   config, pid lock, logging, traffic-monitor file, wiring.
 - `docs/PLAN.html`: design, port specification, divergences, milestones.

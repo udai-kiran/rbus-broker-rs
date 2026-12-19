@@ -37,14 +37,14 @@ The three crates of PLAN section 3.1 stay. "M2" marks code that exists.
 | | `ctx` | per-event borrows | M2, extended |
 | | `outbound`, `cjson`, `limits` | replies, advisories, parser, limits | M2 |
 | | `reply` | cJSON-compatible writer with duplicate keys | new (PLAN M4) |
-| `rbus-broker-net` | `server` | builder, core task, action execution, stop | new (PLAN M3a) |
+| `rbus-transport` | `server` | builder, core task, action execution, stop | new (PLAN M3a) |
 | | `listener` | URI parsing, bind, retry, accept | new |
 | | `conn` | reader and writer tasks, write queue | new |
 | | `peer` | peer identity at accept | new |
 | | `effects` | effect channels | new |
 | `rbus-broker` (bin `rtrouted-rs`) | `main`, `cli`, `config`, `pidlock`, `signals`, `logsink`, `traffic`, `snapshot`, `rundir` | process shell | new (PLAN M3b) |
 
-Dependencies: `broker-core` takes `bytes` and `rbus-wire` only. `broker-net` adds `tokio`. The binary
+Dependencies: `broker-core` takes `bytes` and `rbus-wire` only. `transport` adds `tokio`. The binary
 adds `serde`/`serde_json` (config and snapshot) and `rustix` (euid, file lock, no-follow open). No
 other new dependency is needed.
 
