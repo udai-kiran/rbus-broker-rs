@@ -1,5 +1,5 @@
 //! Sans-I/O routing core of rbus-broker-rs, a Rust port of rtrouted.
-//! The routing tree (M1) and the broker core (M2) are implemented; [`Broker`] implements [`api::Core`].
+//! The routing tree (M1), the broker core (M2) and discovery (M4) are implemented; [`Broker`] implements [`api::Core`].
 //! See `docs/PLAN.html`, section 3.
 
 #![forbid(unsafe_code)]
@@ -12,6 +12,7 @@ mod dispatch;
 mod handlers;
 pub mod limits;
 mod outbound;
+mod reply;
 pub mod state;
 pub mod tree;
 

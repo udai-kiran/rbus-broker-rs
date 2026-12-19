@@ -9,7 +9,7 @@ replacement that existing C and Rust rbus clients use unchanged.
 undeliverable bounce reproduce recorded `rtrouted` traffic byte for byte, and
 advisories are tested against C's rules and its cJSON output. An rbus-rs
 (`rbus` 0.0.2) provider and consumer can get, set, call a method and subscribe
-to value changes through it. Not done yet: discovery queries, the config file,
+to value changes through it. The four discovery queries are answered. Not done yet: the config file,
 diagnostics, the traffic monitor, alias persistence and restore, reserved names,
 and interop testing against the C library. It is not ready to replace
 `rtrouted`. The design and port plan is in
@@ -34,8 +34,13 @@ The deliberate ones are listed in section 6 of the plan. Implemented so far:
   delivered to, delivery stops after at most that route. C may instead follow
   recycled list items to routes no longer on the list, or read freed memory.
   Where C's walk stays on the live list, it is reproduced.
+- **D6.** `-r` means the traffic monitor (not implemented yet, so it only warns).
+  No `>` route is added. With `-r`, C lists `>` among the registered components and
+  answers `{"count":0}` when asked to enumerate it, even if a client owns `>`.
 - **D17.** A request body is read from that frame's payload only. C can complete
   a truncated body with bytes left in its read buffer by an earlier frame.
+- **D27.** A `_trace_origin_object` reply over 16 MiB is replaced by
+  `{"result":1}`. C builds it whatever its size.
 
 Frames the broker originates itself (replies and advisories) always use the 32-byte untimed
 header; timed clients still decode them because timestamp presence is derived from
