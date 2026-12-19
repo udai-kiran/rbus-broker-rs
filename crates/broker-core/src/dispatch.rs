@@ -115,18 +115,29 @@ fn run_target(
     });
     match owner {
         // rbus src/rtmessage/rtrouted.c:1462
-        None => {
-            if header.topic.as_ref() == b"_RTROUTED.INBOX.SUBSCRIBE" {
-                crate::handlers::subscribe::subscribe(ctx, sender, header, handler_payload);
-            } else {
-                ctx.log(Level::Info, || {
-                    format!(
-                        "no handler for message:{}",
-                        String::from_utf8_lossy(&header.topic)
-                    )
-                });
+        None => match header.topic.as_ref() {
+            b"_RTROUTED.INBOX.SUBSCRIBE" => {
+                crate::handlers::subscribe::subscribe(ctx, sender, header, handler_payload)
             }
-        }
+            b"_RTROUTED.INBOX.QUERY" => {
+                crate::handlers::discovery::query(ctx, sender, header, handler_payload)
+            }
+            b"_registered_components" => {
+                crate::handlers::discovery::components(ctx, sender, header, handler_payload)
+            }
+            b"_enumerate_elements" => {
+                crate::handlers::discovery::enumerate(ctx, sender, header, handler_payload)
+            }
+            b"_trace_origin_object" => {
+                crate::handlers::discovery::trace(ctx, sender, header, handler_payload)
+            }
+            _ => ctx.log(Level::Info, || {
+                format!(
+                    "no handler for message:{}",
+                    String::from_utf8_lossy(&header.topic)
+                )
+            }),
+        },
         // rbus src/rtmessage/rtrouted.c:697
         Some(owner) => {
             if ctx.traffic_monitor {
@@ -337,14 +348,9 @@ mod tests {
         assert!(logs(&out).contains(&(Level::Info, "no handler for message:{x}.INBOX.SUBSCRIBE")));
     }
     #[test]
-    fn s5_4_discovery_topics_hit_stub() {
-        for topic in [
-            "_RTROUTED.INBOX.QUERY",
-            "_registered_components",
-            "_enumerate_elements",
-            "_trace_origin_object",
-            "_RTROUTED.INBOX.DIAG",
-        ] {
+    fn s5_4_diag_topic_hits_stub() {
+        {
+            let topic = "_RTROUTED.INBOX.DIAG";
             let mut s = state();
             route(&mut s, 1, 1, "c1.INBOX.r");
             let out = run(&mut s, &frame(1, topic, "c1.INBOX.r", ""), false);

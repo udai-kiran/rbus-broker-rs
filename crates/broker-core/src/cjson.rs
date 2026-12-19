@@ -34,6 +34,16 @@ impl Value {
         }
     }
 
+    /// Reads a child by position, including object member values.
+    // rbus src/rtmessage/rtMessage.c:640-653
+    pub(crate) fn child(&self, index: usize) -> Option<&Value> {
+        match self {
+            Self::Array(values) => values.get(index),
+            Self::Object(values) => values.get(index).map(|(_, value)| value),
+            _ => None,
+        }
+    }
+
     /// cJSON's valueint.
     pub fn valueint(&self) -> i32 {
         // rbus src/rtmessage/rtMessage.c:390 reads cJSON's valueint.

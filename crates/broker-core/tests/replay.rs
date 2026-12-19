@@ -18,6 +18,12 @@ use rbus_wire::frame::{Flags, FrameDecoder, RawFrame};
 use serde_json::Value;
 
 const FULL: &[&str] = &[
+    "discovery",
+    "get_all_types",
+    "get_multi",
+    "get_names",
+    "set_values",
+    "tables",
     "datetime_value",
     "events_general",
     "events_interval",
@@ -27,14 +33,6 @@ const FULL: &[&str] = &[
     "methods",
     "subscribe_filter_initial",
     "undeliverable",
-];
-const PREFIX: &[(&str, u64)] = &[
-    ("discovery", 60),
-    ("get_all_types", 60),
-    ("get_multi", 60),
-    ("get_names", 60),
-    ("set_values", 67),
-    ("tables", 31),
 ];
 
 fn fixtures() -> PathBuf {
@@ -174,7 +172,7 @@ fn actions(
     }
     Ok(())
 }
-fn replay(name: &str, limit: Option<u64>) -> Result<usize, String> {
+fn replay(name: &str) -> Result<usize, String> {
     let input = fs::read_to_string(fixtures().join(format!("{name}.jsonl")))
         .map_err(|e| format!("{name}: {e}"))?;
     let mut records = input
@@ -205,9 +203,6 @@ fn replay(name: &str, limit: Option<u64>) -> Result<usize, String> {
     let mut record_count = 0;
     for record in records {
         let n = number(&record, "n")?;
-        if limit.is_some_and(|limit| n >= limit) {
-            continue;
-        }
         record_count += 1;
         for close in &closes {
             if number(close, "before_n")? == n {
@@ -429,11 +424,7 @@ fn replay(name: &str, limit: Option<u64>) -> Result<usize, String> {
 fn every_fixture_is_listed() {
     let dir = fixtures();
     let mut names = BTreeSet::new();
-    for name in FULL
-        .iter()
-        .copied()
-        .chain(PREFIX.iter().map(|(name, _)| *name))
-    {
+    for name in FULL.iter().copied() {
         assert!(names.insert(name), "duplicate fixture {name}.jsonl");
         assert!(
             dir.join(format!("{name}.jsonl")).is_file(),
@@ -455,22 +446,22 @@ fn every_fixture_is_listed() {
     }
 }
 macro_rules! replay_tests {
-    ($( $test:ident: $name:literal, $limit:expr; )*) => { $(#[test] fn $test() { let count = replay($name, $limit).unwrap_or_else(|e| panic!("{e}")); println!("{}: {count} frames OK", $name); })* };
+    ($( $test:ident: $name:literal; )*) => { $(#[test] fn $test() { let count = replay($name).unwrap_or_else(|e| panic!("{e}")); println!("{}: {count} frames OK", $name); })* };
 }
 replay_tests! {
-    replay_datetime_value: "datetime_value", None;
-    replay_events_general: "events_general", None;
-    replay_events_interval: "events_interval", None;
-    replay_events_value_change: "events_value_change", None;
-    replay_get_single: "get_single", None;
-    replay_get_single_rt: "get_single_rt", None;
-    replay_methods: "methods", None;
-    replay_subscribe_filter_initial: "subscribe_filter_initial", None;
-    replay_undeliverable: "undeliverable", None;
-    replay_discovery_prefix: "discovery", Some(60);
-    replay_get_all_types_prefix: "get_all_types", Some(60);
-    replay_get_multi_prefix: "get_multi", Some(60);
-    replay_get_names_prefix: "get_names", Some(60);
-    replay_set_values_prefix: "set_values", Some(67);
-    replay_tables_prefix: "tables", Some(31);
+    replay_datetime_value: "datetime_value";
+    replay_events_general: "events_general";
+    replay_events_interval: "events_interval";
+    replay_events_value_change: "events_value_change";
+    replay_get_single: "get_single";
+    replay_get_single_rt: "get_single_rt";
+    replay_methods: "methods";
+    replay_subscribe_filter_initial: "subscribe_filter_initial";
+    replay_undeliverable: "undeliverable";
+    replay_discovery: "discovery";
+    replay_get_all_types: "get_all_types";
+    replay_get_multi: "get_multi";
+    replay_get_names: "get_names";
+    replay_set_values: "set_values";
+    replay_tables: "tables";
 }

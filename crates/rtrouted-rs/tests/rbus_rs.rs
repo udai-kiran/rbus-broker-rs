@@ -125,6 +125,37 @@ async fn client_interoperates() {
         .await
         .unwrap()
         .unwrap();
+    let discovery = consumer.discover();
+    let components = timeout(WAIT, discovery.components())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        components
+            .iter()
+            .any(|component| component == provider.component())
+    );
+    let elements = timeout(WAIT, discovery.elements(provider.component()))
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        elements
+            .iter()
+            .any(|name| name.as_str() == "Device.Test.Value")
+    );
+    assert!(
+        elements
+            .iter()
+            .any(|name| name.as_str() == "Device.Test.Echo()")
+    );
+    assert_eq!(
+        timeout(WAIT, discovery.owner("Device.Test.Value"))
+            .await
+            .unwrap()
+            .unwrap(),
+        provider.component()
+    );
     assert_eq!(
         timeout(WAIT, consumer.get::<u32>("Device.Test.Value"))
             .await

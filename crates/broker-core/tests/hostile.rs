@@ -214,6 +214,118 @@ fn hostile_topics_never_panic() {
         .expect("hostile topics must never panic the broker");
 }
 
+const DISCOVERY_TOPICS: [&[u8]; 4] = [
+    b"_RTROUTED.INBOX.QUERY",
+    b"_registered_components",
+    b"_enumerate_elements",
+    b"_trace_origin_object",
+];
+
+fn hostile_discovery(payload: &[u8]) -> Result<(), String> {
+    for topic in DISCOVERY_TOPICS {
+        let mut broker = setup();
+        let actions = send(
+            &mut broker,
+            1,
+            1,
+            frame(Flags::REQUEST.0, topic, b"c1.INBOX.r", payload.to_vec()),
+        );
+        check_sends(&actions, &[ClientId(1)])?;
+        if actions
+            .iter()
+            .any(|action| !matches!(action, Action::Send { .. } | Action::Effect(_)))
+        {
+            return Err(format!("unexpected action for {topic:?}: {actions:?}"));
+        }
+        let reply_count = actions
+            .iter()
+            .filter(|action| matches!(action, Action::Send { .. }))
+            .count();
+        if topic == b"_registered_components" && reply_count != 1 {
+            return Err(format!("expected one components reply: {actions:?}"));
+        }
+        if actions
+            .iter()
+            .filter(|action| matches!(action, Action::Send { .. }))
+            .count()
+            > 1
+        {
+            return Err(format!("multiple replies for {topic:?}: {actions:?}"));
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn discovery_valid_bodies_each_get_one_reply() {
+    for (topic, payload) in [
+        (DISCOVERY_TOPICS[0], br#"{"expression":"X"}"#.as_slice()),
+        (DISCOVERY_TOPICS[1], b"{}".as_slice()),
+        (DISCOVERY_TOPICS[2], br#"{"expression":"X"}"#.as_slice()),
+        (
+            DISCOVERY_TOPICS[3],
+            br#"{"count":1,"items":["X"]}"#.as_slice(),
+        ),
+    ] {
+        let mut broker = setup();
+        let actions = send(
+            &mut broker,
+            1,
+            1,
+            frame(Flags::REQUEST.0, topic, b"c1.INBOX.r", payload.to_vec()),
+        );
+        assert!(
+            actions
+                .iter()
+                .all(|action| matches!(action, Action::Send { .. } | Action::Effect(_)))
+        );
+        check_sends(&actions, &[ClientId(1)]).unwrap();
+        assert_eq!(
+            actions
+                .iter()
+                .filter(|action| matches!(action, Action::Send { .. }))
+                .count(),
+            1,
+            "{topic:?}: {actions:?}"
+        );
+    }
+}
+
+#[test]
+fn hostile_discovery_random_bodies_never_panic() {
+    let mut runner = TestRunner::new(RunnerConfig {
+        cases: 512,
+        ..RunnerConfig::default()
+    });
+    runner
+        .run(
+            &prop_oneof![prop_vec(any::<u8>(), 0..4096), json_shaped()],
+            |payload| {
+                hostile_discovery(&payload).map_err(|error| TestCaseError::Fail(error.into()))
+            },
+        )
+        .expect("hostile discovery bodies must not panic or produce multiple replies");
+}
+
+#[test]
+fn hostile_discovery_truncated_and_extreme_bodies() {
+    let inputs: &[&[u8]] = &[
+        br#"{"expression":"X.A","count":2,"items":["X.A","X.B"]}"#,
+        br#"{"count":2147483647,"items":["X"]}"#,
+        br#"{"count":1,"items":42,"expression":false}"#,
+        br#"{"count":{},"items":null,"expression":[]}"#,
+    ];
+    for input in inputs {
+        for end in 0..=input.len() {
+            hostile_discovery(&input[..end]).unwrap();
+        }
+    }
+    let mut nested = vec![b'['; 10_000];
+    hostile_discovery(&nested).unwrap();
+    nested.extend(vec![b']'; 10_000]);
+    hostile_discovery(&nested).unwrap();
+}
+
 /// Topic selection for sequence ops; [`TopicSel::Inbox`] materializes per op
 /// client id, matching the pool `c{id}.INBOX.r`.
 #[derive(Clone, Copy, Debug)]

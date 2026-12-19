@@ -375,3 +375,69 @@ fn scenario_subscribe_without_request_has_no_reply() {
         vec![(1, raw(0, 0, 1, "Plain.Topic", "", b"p"))]
     );
 }
+
+#[test]
+fn d6_discovery_lists_no_monitor_route() {
+    let mut b = Broker::new(BrokerConfig {
+        euid: 0,
+        traffic_monitor: true,
+        log_level: Level::Debug,
+    });
+    assert!(sends(&b.handle(connect(1, "c1"))).is_empty());
+    assert!(sends(&b.handle(subscribe(1, 1, "c1.INBOX.r", 100, false, ""))).is_empty());
+    assert!(sends(&b.handle(subscribe(1, 1, "Device.Foo", 101, false, ""))).is_empty());
+    let out = b.handle(frame(
+        1,
+        42,
+        1,
+        "_registered_components",
+        "c1.INBOX.r",
+        b"{}",
+    ));
+    assert_eq!(
+        sends(&out),
+        vec![(
+            1,
+            raw(
+                42,
+                2,
+                100,
+                "c1.INBOX.r",
+                "_registered_components",
+                br#"{"count":2,"items":["c1.INBOX.r","Device.Foo"]}"#
+            )
+        )]
+    );
+}
+
+#[test]
+fn d17_discovery_truncated_body_gets_no_reply() {
+    let mut b = broker();
+    assert!(sends(&b.handle(connect(1, "c1"))).is_empty());
+    assert!(sends(&b.handle(subscribe(1, 1, "c1.INBOX.r", 100, false, ""))).is_empty());
+    let body = br#"{"expression":"Long.Topic.Name.For.Discovery"}"#;
+    let out = b.handle(frame(1, 42, 1, "_RTROUTED.INBOX.QUERY", "c1.INBOX.r", body));
+    assert_eq!(
+        sends(&out),
+        vec![(
+            1,
+            raw(
+                42,
+                2,
+                100,
+                "c1.INBOX.r",
+                "_RTROUTED.INBOX.QUERY",
+                br#"{"result":0,"count":0}"#
+            )
+        )]
+    );
+    let out = b.handle(frame(
+        1,
+        43,
+        1,
+        "_RTROUTED.INBOX.QUERY",
+        "c1.INBOX.r",
+        &body[..body.len() / 2],
+    ));
+    assert!(sends(&out).is_empty());
+}
