@@ -42,9 +42,12 @@ blockquote{margin:0;padding:8px 16px;border-left:3px solid var(--line);color:var
 <h1 id="rbus-broker-rs-plan">rbus-broker-rs — plan</h1>
 <p>A Rust reimplementation of <code>rtrouted</code>, the RBUS message broker, that existing
 C and Rust rbus clients can use unchanged.</p>
-<p>Status: <strong>revision 2</strong>. M0 (workspace), M1 (routing tree) and M2 (broker core:
-SUBSCRIBE, forwarding, the undeliverable bounce, advisories, replay conformance) are
-implemented; there is no transport yet, so the broker does not run.</p>
+<p>Status: <strong>revision 2</strong>. M0 (workspace), M1 (routing tree), M2 (broker core:
+SUBSCRIBE, forwarding, the undeliverable bounce, advisories, replay conformance), M3a
+(<code>rbus-transport</code>) and M3b (the <code>rtrouted-rs</code> program) are implemented: the
+broker runs on unix and TCP sockets, and an rbus-rs consumer and provider talk through it.
+Next is M4 (discovery). Alias persistence and restore, reserved names, the config file,
+diagnostics, the traffic monitor and interop with the C library are not done.</p>
 <p><strong>Revision 2:</strong> the tokio plumbing is a separate crate, <code>rbus-transport</code>, generic over a
 <code>Core</code> trait that the broker logic implements (new G7, sections 3.1–3.5, 7.5, M3a/M3b).
 The transport calls the core synchronously from one task, and the core returns
@@ -990,12 +993,12 @@ M2. D16 and D17 were found while porting dispatch (M2) and are tested in
 <tr>
 <td>M3a</td>
 <td><code>rbus-transport</code>, driving the <code>Core</code> interface from M2: unix listener, reader/writer tasks, core task, queue policy, effects channels.</td>
-<td>The unix cases of 7.5 pass with stub cores (including the framing rules D2, D3, D12, D14); no broker logic involved. The builder rejects <code>max_payload &gt; usize::MAX - 582</code>, tested through the builder: <code>rbus-wire</code> adds header and payload lengths unchecked, which can panic on 32-bit targets (C refuses an overflowing sum, <code>rtrouted.c:1747</code>).</td>
+<td>The unix cases of 7.5 pass with stub cores (including the framing rules D2, D3, D12, D14); no broker logic involved. The builder rejects <code>max_payload &gt; usize::MAX - 582</code>, tested through the builder: <code>rbus-wire</code> adds header and payload lengths unchecked, which can panic on 32-bit targets (C refuses an overflowing sum, <code>rtrouted.c:1747</code>). <strong>Done</strong> (PR #14).</td>
 </tr>
 <tr>
 <td>M3b</td>
 <td><code>rtrouted-rs</code> binary: CLI, pid lock, <code>/tmp/.rbus</code>, logging, effects, wiring the real <code>Broker</code> into the transport.</td>
-<td>An rbus-rs consumer and provider talk through our broker (a local test with no container).</td>
+<td>An rbus-rs consumer and provider talk through our broker (a local test with no container). <strong>Done</strong> (PR #15). Alias persistence and restore are not part of it: the core has no alias store yet.</td>
 </tr>
 <tr>
 <td>M4</td>
